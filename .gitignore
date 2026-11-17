@@ -24,7 +24,8 @@ pnpm-debug.log*
 *.log
 
 # Editor & OS files
-.vscode/
+.vscode/*
+!.vscode/settings.json
 .idea/
 *.suo
 *.ntvs*
