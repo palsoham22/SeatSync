@@ -1,0 +1,17 @@
+{
+  "name": "seatsync",
+  "version": "0.1.0",
+  "private": true,
+  "description": "High-Concurrency Movie Ticket Booking Platform",
+  "scripts": {
+    "dev:web": "pnpm --filter @seatsync/web dev",
+    "dev:gateway": "pnpm --filter @seatsync/api-gateway dev",
+    "dev:booking": "pnpm --filter @seatsync/booking-service dev",
+    "dev:inventory": "pnpm --filter @seatsync/inventory-service dev",
+    "build": "pnpm -r --sort build",
+    "lint": "pnpm -r lint"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}
