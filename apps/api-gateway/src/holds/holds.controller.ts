@@ -4,6 +4,7 @@ import {
   Delete,
   Param,
   Body,
+  Headers,
   UseGuards,
   HttpCode,
   HttpStatus,
@@ -13,6 +14,7 @@ import {
   ApiOperation,
   ApiResponse,
   ApiParam,
+  ApiHeader,
   ApiBearerAuth,
 } from '@nestjs/swagger';
 import { HoldsService } from './holds.service';
@@ -36,6 +38,11 @@ export class HoldsController {
       'Reserves seats for 5 minutes using high-concurrency pessimistic or optimistic locking. Multi-seat reservations are strictly atomic.',
   })
   @ApiParam({ name: 'showId', description: 'Show unique ID' })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: false,
+    description: 'Optional unique client-generated UUID for idempotent seat reservation.',
+  })
   @ApiResponse({
     status: HttpStatus.CREATED,
     description: 'Seats successfully held',
@@ -61,8 +68,9 @@ export class HoldsController {
     @Param('showId') showId: string,
     @Body() dto: CreateHoldDto,
     @CurrentUser() user: any,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ): Promise<HoldResponseDto> {
-    return this.holdsService.createHold(showId, dto, user.id);
+    return this.holdsService.createHold(showId, dto, user.id, idempotencyKey);
   }
 
   @Delete('holds/:holdId')

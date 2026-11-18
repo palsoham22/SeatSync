@@ -13,6 +13,13 @@ import {
   SeatType,
   SeatHoldStatus,
 } from '@seatsync/database';
+import {
+  HeldSeatProto,
+  ValidateHoldResponseProto,
+  ConfirmHoldResponseProto,
+  ReleaseHoldResponseProto,
+  GetHoldStatusResponseProto,
+} from '@seatsync/proto';
 import { CreateHoldDto } from './dto/create-hold.dto';
 import { HoldResponseDto, HeldSeatItem } from './dto/hold-response.dto';
 
@@ -696,5 +703,339 @@ export class InventoryService {
         },
       });
     });
+  }
+
+  /**
+   * gRPC: Validate hold for Booking Service.
+   */
+  async validateHoldGrpc(
+    holdId: string,
+    userId: string,
+  ): Promise<ValidateHoldResponseProto> {
+    try {
+      const hold = await this.prisma.seatHold.findUnique({
+        where: { id: holdId },
+        include: {
+          show: true,
+          showSeats: {
+            include: { seat: true },
+          },
+        },
+      });
+
+      if (!hold) {
+        return {
+          is_valid: false,
+          hold_id: holdId,
+          show_id: '',
+          user_id: userId,
+          status: '',
+          expires_at: '',
+          total_amount: 0,
+          seat_ids: [],
+          seats: [],
+          error_message: `Hold with ID "${holdId}" not found.`,
+        };
+      }
+
+      if (hold.userId !== userId) {
+        return {
+          is_valid: false,
+          hold_id: holdId,
+          show_id: hold.showId,
+          user_id: hold.userId,
+          status: hold.status,
+          expires_at: hold.expiresAt.toISOString(),
+          total_amount: 0,
+          seat_ids: [],
+          seats: [],
+          error_message: 'User is not the owner of this hold.',
+        };
+      }
+
+      if (
+        hold.status !== SeatHoldStatus.ACTIVE &&
+        hold.status !== SeatHoldStatus.BOOKED
+      ) {
+        return {
+          is_valid: false,
+          hold_id: holdId,
+          show_id: hold.showId,
+          user_id: hold.userId,
+          status: hold.status,
+          expires_at: hold.expiresAt.toISOString(),
+          total_amount: 0,
+          seat_ids: [],
+          seats: [],
+          error_message: `Hold is not active (current status: ${hold.status}).`,
+        };
+      }
+
+      if (new Date(hold.expiresAt) <= new Date()) {
+        return {
+          is_valid: false,
+          hold_id: holdId,
+          show_id: hold.showId,
+          user_id: hold.userId,
+          status: SeatHoldStatus.EXPIRED,
+          expires_at: hold.expiresAt.toISOString(),
+          total_amount: 0,
+          seat_ids: [],
+          seats: [],
+          error_message: 'Hold has expired.',
+        };
+      }
+
+      const basePrice = Number(hold.show.basePrice);
+      const heldSeats: HeldSeatProto[] = hold.showSeats.map((ss) => {
+        let p = basePrice;
+        if (ss.seat.seatType === SeatType.PREMIUM) p += 50.0;
+        else if (ss.seat.seatType === SeatType.RECLINER) p += 100.0;
+        return {
+          seat_id: ss.seatId,
+          seat_number: ss.seat.seatNumber,
+          row: ss.seat.row,
+          seat_type: ss.seat.seatType,
+          price: p,
+        };
+      });
+
+      const totalAmount = heldSeats.reduce((acc, curr) => acc + curr.price, 0);
+
+      return {
+        is_valid: true,
+        hold_id: hold.id,
+        show_id: hold.showId,
+        user_id: hold.userId,
+        status: hold.status,
+        expires_at: hold.expiresAt.toISOString(),
+        total_amount: totalAmount,
+        seat_ids: hold.showSeats.map((ss) => ss.seatId),
+        seats: heldSeats,
+        error_message: '',
+      };
+    } catch (err: any) {
+      this.logger.error(`Error in validateHoldGrpc: ${err.message}`, err.stack);
+      return {
+        is_valid: false,
+        hold_id: holdId,
+        show_id: '',
+        user_id: userId,
+        status: '',
+        expires_at: '',
+        total_amount: 0,
+        seat_ids: [],
+        seats: [],
+        error_message: err.message || 'Internal error validating hold.',
+      };
+    }
+  }
+
+  /**
+   * gRPC: Confirm inventory for a valid hold after payment. Idempotent.
+   */
+  async confirmHoldGrpc(
+    holdId: string,
+    userId: string,
+    bookingId: string,
+    _idempotencyKey?: string,
+  ): Promise<ConfirmHoldResponseProto> {
+    return this.prisma.$transaction(async (tx) => {
+      const hold = await tx.seatHold.findUnique({
+        where: { id: holdId },
+        include: {
+          showSeats: true,
+        },
+      });
+
+      if (!hold) {
+        return {
+          success: false,
+          hold_id: holdId,
+          booking_id: bookingId,
+          status: 'NOT_FOUND',
+          confirmed_seat_count: 0,
+          error_message: `Hold with ID "${holdId}" not found.`,
+        };
+      }
+
+      if (hold.userId !== userId) {
+        return {
+          success: false,
+          hold_id: holdId,
+          booking_id: bookingId,
+          status: hold.status,
+          confirmed_seat_count: 0,
+          error_message: 'User is not the owner of this hold.',
+        };
+      }
+
+      // Check if already confirmed (idempotent retry)
+      const allConfirmed =
+        hold.showSeats.length > 0 &&
+        hold.showSeats.every((ss) => ss.status === ShowSeatStatus.CONFIRMED);
+
+      if (allConfirmed) {
+        this.logger.log(
+          `[ConfirmHoldGrpc] Idempotent retry: hold "${holdId}" is already CONFIRMED.`,
+        );
+        return {
+          success: true,
+          hold_id: holdId,
+          booking_id: bookingId,
+          status: 'CONFIRMED',
+          confirmed_seat_count: hold.showSeats.length,
+          error_message: '',
+        };
+      }
+
+      // Transition seats to CONFIRMED
+      const updateResult = await tx.showSeat.updateMany({
+        where: { holdId },
+        data: {
+          status: ShowSeatStatus.CONFIRMED,
+          holdExpiresAt: null,
+        },
+      });
+
+      // Update hold status to BOOKED
+      await tx.seatHold.update({
+        where: { id: holdId },
+        data: { status: SeatHoldStatus.BOOKED },
+      });
+
+      this.logger.log(
+        `[ConfirmHoldGrpc] Confirmed hold "${holdId}" for booking "${bookingId}" (${updateResult.count} seats confirmed).`,
+      );
+
+      return {
+        success: true,
+        hold_id: holdId,
+        booking_id: bookingId,
+        status: 'CONFIRMED',
+        confirmed_seat_count: updateResult.count,
+        error_message: '',
+      };
+    });
+  }
+
+  /**
+   * gRPC: Release hold inventory. Idempotent and prevents releasing confirmed inventory.
+   */
+  async releaseHoldGrpc(
+    holdId: string,
+    userId: string,
+    reason?: string,
+  ): Promise<ReleaseHoldResponseProto> {
+    return this.prisma.$transaction(async (tx) => {
+      const hold = await tx.seatHold.findUnique({
+        where: { id: holdId },
+        include: {
+          showSeats: true,
+        },
+      });
+
+      if (!hold) {
+        return {
+          success: false,
+          hold_id: holdId,
+          status: 'NOT_FOUND',
+          released_seat_count: 0,
+          error_message: `Hold with ID "${holdId}" not found.`,
+        };
+      }
+
+      // Never release confirmed inventory!
+      const anyConfirmed = hold.showSeats.some(
+        (ss) => ss.status === ShowSeatStatus.CONFIRMED,
+      );
+      if (anyConfirmed) {
+        return {
+          success: false,
+          hold_id: holdId,
+          status: 'CONFIRMED',
+          released_seat_count: 0,
+          error_message: 'Cannot release confirmed inventory.',
+        };
+      }
+
+      // If already released or expired, return idempotent success
+      if (
+        hold.status === SeatHoldStatus.RELEASED ||
+        hold.status === SeatHoldStatus.EXPIRED
+      ) {
+        return {
+          success: true,
+          hold_id: holdId,
+          status: hold.status,
+          released_seat_count: 0,
+          error_message: '',
+        };
+      }
+
+      // Release seats back to AVAILABLE
+      const updateResult = await tx.showSeat.updateMany({
+        where: { holdId },
+        data: {
+          status: ShowSeatStatus.AVAILABLE,
+          holdExpiresAt: null,
+          holdId: null,
+          heldByUserId: null,
+        },
+      });
+
+      await tx.seatHold.update({
+        where: { id: holdId },
+        data: { status: SeatHoldStatus.RELEASED },
+      });
+
+      this.logger.log(
+        `[ReleaseHoldGrpc] Released hold "${holdId}" (reason: ${reason || 'unspecified'}), freed ${updateResult.count} seats.`,
+      );
+
+      return {
+        success: true,
+        hold_id: holdId,
+        status: 'RELEASED',
+        released_seat_count: updateResult.count,
+        error_message: '',
+      };
+    });
+  }
+
+  /**
+   * gRPC: Get status of a hold.
+   */
+  async getHoldStatusGrpc(
+    holdId: string,
+  ): Promise<GetHoldStatusResponseProto> {
+    const hold = await this.prisma.seatHold.findUnique({
+      where: { id: holdId },
+      include: {
+        showSeats: true,
+      },
+    });
+
+    if (!hold) {
+      return {
+        hold_id: holdId,
+        show_id: '',
+        user_id: '',
+        status: 'NOT_FOUND',
+        expires_at: '',
+        seat_ids: [],
+        error_message: `Hold with ID "${holdId}" not found.`,
+      };
+    }
+
+    return {
+      hold_id: hold.id,
+      show_id: hold.showId,
+      user_id: hold.userId,
+      status: hold.status,
+      expires_at: hold.expiresAt.toISOString(),
+      seat_ids: hold.showSeats.map((ss) => ss.seatId),
+      error_message: '',
+    };
   }
 }

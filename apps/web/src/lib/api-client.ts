@@ -140,7 +140,7 @@ export interface Booking {
   id: string;
   userId: string;
   showId: string;
-  status: 'PENDING' | 'CONFIRMED' | 'CANCELLED' | 'EXPIRED';
+  status: 'PENDING' | 'CONFIRMED' | 'CANCELLED' | 'EXPIRED' | 'PAYMENT_FAILED';
   totalAmount: number;
   createdAt: string;
   updatedAt: string;
@@ -163,6 +163,24 @@ export interface Booking {
     endTime: string;
   };
   items: BookingSeatItem[];
+}
+
+export interface Payment {
+  id: string;
+  bookingId: string;
+  amount: number;
+  status: 'PENDING' | 'SUCCESS' | 'FAILED' | 'REFUNDED';
+  method: 'UPI' | 'CARD' | 'WALLET';
+  provider: string;
+  providerTransactionId?: string | null;
+  errorMessage?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InitiatePaymentPayload {
+  method?: 'UPI' | 'CARD' | 'WALLET';
+  simulationScenario?: 'SUCCESS' | 'FAILED' | 'PENDING' | 'TIMEOUT';
 }
 
 class ApiError extends Error {
@@ -273,12 +291,16 @@ export const apiClient = {
       seatIds: string[],
       token: string,
       strategy?: 'PESSIMISTIC' | 'OPTIMISTIC',
-    ) =>
-      request<SeatHold>(`/api/shows/${showId}/holds`, {
+      idempotencyKey?: string,
+    ) => {
+      const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+      if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
+      return request<SeatHold>(`/api/shows/${showId}/holds`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers,
         body: JSON.stringify({ seatIds, strategy }),
-      }),
+      });
+    },
 
     release: (holdId: string, token: string) =>
       request<{ message: string; holdId: string }>(`/api/holds/${holdId}`, {
@@ -291,12 +313,16 @@ export const apiClient = {
     create: (
       data: { holdId: string; showId: string; seatIds?: string[] },
       token: string,
-    ) =>
-      request<Booking>('/api/bookings', {
+      idempotencyKey?: string,
+    ) => {
+      const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+      if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
+      return request<Booking>('/api/bookings', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers,
         body: JSON.stringify(data),
-      }),
+      });
+    },
 
     getMyBookings: (token: string) =>
       request<Booking[]>('/api/bookings/me', {
@@ -311,6 +337,33 @@ export const apiClient = {
     cancel: (id: string, token: string) =>
       request<Booking>(`/api/bookings/${id}/cancel`, {
         method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+  },
+
+  payments: {
+    initiate: (
+      bookingId: string,
+      data: InitiatePaymentPayload,
+      token: string,
+      idempotencyKey?: string,
+    ) => {
+      const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+      if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
+      return request<Payment>(`/api/bookings/${bookingId}/payments`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(data),
+      });
+    },
+
+    get: (paymentId: string, token: string) =>
+      request<Payment>(`/api/payments/${paymentId}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+
+    getBookingPayments: (bookingId: string, token: string) =>
+      request<Payment[]>(`/api/bookings/${bookingId}/payments`, {
         headers: { Authorization: `Bearer ${token}` },
       }),
   },

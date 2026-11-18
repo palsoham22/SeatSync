@@ -29,17 +29,23 @@ export class BookingsService {
   async createBooking(
     dto: CreateBookingDto,
     userId: string,
+    idempotencyKey?: string,
   ): Promise<BookingResponseDto> {
     const bookingUrl = process.env.BOOKING_SERVICE_URL;
 
     if (bookingUrl && !process.env.DISABLE_BOOKING_PROXY) {
       try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'x-user-id': userId,
+        };
+        if (idempotencyKey) {
+          headers['idempotency-key'] = idempotencyKey;
+        }
+
         const res = await fetch(`${bookingUrl}/bookings`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-user-id': userId,
-          },
+          headers,
           body: JSON.stringify(dto),
           signal: AbortSignal.timeout(3000),
         });

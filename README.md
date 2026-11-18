@@ -313,6 +313,34 @@ SeatSync supports dual seat locking strategies, selectable via the `SEAT_LOCKING
 - **Mechanism**: Concurrency-safe recurring background sweep.
 - **Safety**: Only reclaims seats that are currently `HELD` and whose `holdExpiresAt <= NOW()`. Never alters `CONFIRMED` seats or newer holds. Idempotent and crash-resilient.
 
+### 10.5 Simulated Payments, CQRS, Idempotency & gRPC Microservices (Phase 5)
+
+- **Simulated Payment Gateway**:
+  - Deterministic simulator supporting `UPI`, `CARD`, and `WALLET` payment methods.
+  - Simulates `SUCCESS`, `FAILED`, `PENDING`, and `TIMEOUT` scenarios in development and testing environments.
+  - Generates unique simulated transaction IDs (`sim_tx_*`).
+  - Calculates payment amounts strictly from persisted booking records (never trusts client-supplied amounts).
+  - Enforces one successful payment per booking.
+- **CQRS Architecture**:
+  - Distinct separation of command and query responsibilities in `apps/booking-service` via `@nestjs/cqrs`.
+  - Commands: `CreateBookingCommand`, `CancelBookingCommand`, `InitiatePaymentCommand`, `ProcessPaymentCommand`, `ConfirmBookingCommand`.
+  - Queries: `GetBookingByIdQuery`, `GetUserBookingsQuery`, `GetPaymentByIdQuery`, `GetBookingPaymentsQuery`.
+  - Query handlers are strictly read-only and never mutate database state.
+- **Durable MySQL Idempotency**:
+  - Client sends `Idempotency-Key` header with write requests.
+  - Persisted in MySQL `idempotency_keys` table with `@@unique([userId, key])`.
+  - Computes SHA-256 fingerprint of operation and payload.
+  - Returns cached responses on duplicate requests and rejects payload tampering with `409 Conflict`.
+- **gRPC Inter-Service Communication**:
+  - Protocol Buffer definition (`inventory.v1.proto`) in `@seatsync/proto`.
+  - Inventory Service exposes gRPC server on port `50053` with methods: `ValidateHold`, `ConfirmHold`, `ReleaseHold`, `GetHoldStatus`.
+  - Booking Service consumes Inventory Service over gRPC with deadlines, timeouts, and idempotent retries.
+- **Saga Orchestration & Reconciliation**:
+  - Payment success triggers inventory confirmation over gRPC. If both succeed, booking and payment become `CONFIRMED` / `SUCCESS`.
+  - Payment failure triggers compensation (hold released via gRPC) and transitions booking to `PAYMENT_FAILED`.
+  - Network timeouts preserve recoverable `PENDING` states without assuming failure.
+  - Background `ReconciliationService` automatically resolves pending transactions.
+
 ---
 
 ## 11. Current Implementation Status
@@ -352,3 +380,14 @@ SeatSync supports dual seat locking strategies, selectable via the `SEAT_LOCKING
 - Added typed client methods in Next.js frontend (`apps/web/src/lib/api-client.ts`) for holds and bookings.
 - Documented all new endpoints in Swagger / OpenAPI at `/api/docs`.
 - Executed 65 automated tests across 9 test suites (unit tests + real MySQL concurrency stress tests verifying zero double booking, atomicity, and deadlock prevention under simultaneous load).
+
+**Phase 5: Payment Processing, Idempotency, CQRS & gRPC Microservices** is complete:
+- Additive database migration (`20261118220000_add_payments_and_idempotency`) expanding `BookingStatus`, `PaymentMethod`, `Payment`, and `IdempotencyKey`.
+- Implemented deterministic payment simulator supporting `UPI`, `CARD`, and `WALLET` with `SUCCESS`, `FAILED`, `PENDING`, and `TIMEOUT` scenarios.
+- Implemented CQRS pattern in Booking Service with dedicated command handlers and query handlers using `@nestjs/cqrs`.
+- Implemented durable MySQL idempotency service with SHA-256 request hashing, concurrency locks, and payload mismatch detection.
+- Configured versioned Protocol Buffer contracts in `@seatsync/proto` and built gRPC server in Inventory Service (port 50053) and gRPC client in Booking Service with deadlines and timeouts.
+- Implemented Saga-style orchestration for payments with inventory confirmation, failure compensation, timeout resilience, and background reconciliation.
+- Extended API Gateway with `/api/bookings/:bookingId/payments`, `/api/payments/:paymentId`, `/api/bookings/:bookingId/payments`, and `Idempotency-Key` headers in Swagger.
+- Extended frontend typed API client in `apps/web/src/lib/api-client.ts` with payment methods.
+- Executed 103 automated tests across 14 test suites with 0 lint errors and 0 build errors across the entire monorepo.

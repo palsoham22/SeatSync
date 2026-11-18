@@ -52,6 +52,7 @@ enum BookingStatus {
   CONFIRMED
   CANCELLED
   EXPIRED
+  PAYMENT_FAILED
 }
 
 enum PaymentStatus {
@@ -61,8 +62,15 @@ enum PaymentStatus {
   REFUNDED
 }
 
+enum PaymentMethod {
+  UPI
+  CARD
+  WALLET
+}
+
 enum IdempotencyStatus {
   STARTED
+  PROCESSING
   COMPLETED
   FAILED
 }
@@ -228,6 +236,7 @@ model Booking {
   id             String        @id @default(uuid())
   userId         String
   showId         String
+  holdId         String?
   status         BookingStatus @default(PENDING)
   totalAmount    Decimal       @db.Decimal(10, 2)
   idempotencyKey String?
@@ -237,10 +246,11 @@ model Booking {
   user           User          @relation(fields: [userId], references: [id], onDelete: Restrict)
   show           Show          @relation(fields: [showId], references: [id], onDelete: Restrict)
   items          BookingItem[]
-  payment        Payment?
+  payments       Payment[]
 
   @@index([userId])
   @@index([showId])
+  @@index([holdId])
   @@index([status])
   @@index([createdAt])
   @@map("bookings")
@@ -264,17 +274,22 @@ model BookingItem {
 
 model Payment {
   id                    String        @id @default(uuid())
-  bookingId             String        @unique
+  bookingId             String
   amount                Decimal       @db.Decimal(10, 2)
   status                PaymentStatus @default(PENDING)
-  provider              String
+  method                PaymentMethod @default(CARD)
+  provider              String        @default("SIMULATOR")
   providerTransactionId String?       @unique
+  errorMessage          String?
+  idempotencyKey        String?
   createdAt             DateTime      @default(now())
   updatedAt             DateTime      @updatedAt
 
   booking               Booking       @relation(fields: [bookingId], references: [id], onDelete: Restrict)
 
+  @@index([bookingId])
   @@index([status])
+  @@index([createdAt])
   @@map("payments")
 }
 
@@ -284,7 +299,7 @@ model IdempotencyKey {
   key         String
   requestHash String
   response    Json?
-  status      IdempotencyStatus @default(STARTED)
+  status      IdempotencyStatus @default(PROCESSING)
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
 
@@ -292,5 +307,6 @@ model IdempotencyKey {
 
   @@unique([userId, key])
   @@index([userId])
+  @@index([status])
   @@map("idempotency_keys")
 }

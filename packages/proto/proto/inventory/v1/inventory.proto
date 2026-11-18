@@ -1,0 +1,80 @@
+syntax = "proto3";
+
+package seatsync.inventory.v1;
+
+service InventoryService {
+  rpc ValidateHold (ValidateHoldRequest) returns (ValidateHoldResponse);
+  rpc ConfirmHold (ConfirmHoldRequest) returns (ConfirmHoldResponse);
+  rpc ReleaseHold (ReleaseHoldRequest) returns (ReleaseHoldResponse);
+  rpc GetHoldStatus (GetHoldStatusRequest) returns (GetHoldStatusResponse);
+}
+
+message HeldSeat {
+  string seat_id = 1;
+  string seat_number = 2;
+  string row = 3;
+  string seat_type = 4;
+  double price = 5;
+}
+
+message ValidateHoldRequest {
+  string hold_id = 1;
+  string user_id = 2;
+}
+
+message ValidateHoldResponse {
+  bool is_valid = 1;
+  string hold_id = 2;
+  string show_id = 3;
+  string user_id = 4;
+  string status = 5;
+  string expires_at = 6;
+  double total_amount = 7;
+  repeated string seat_ids = 8;
+  repeated HeldSeat seats = 9;
+  string error_message = 10;
+}
+
+message ConfirmHoldRequest {
+  string hold_id = 1;
+  string user_id = 2;
+  string booking_id = 3;
+  string idempotency_key = 4;
+}
+
+message ConfirmHoldResponse {
+  bool success = 1;
+  string hold_id = 2;
+  string booking_id = 3;
+  string status = 4;
+  int32 confirmed_seat_count = 5;
+  string error_message = 6;
+}
+
+message ReleaseHoldRequest {
+  string hold_id = 1;
+  string user_id = 2;
+  string reason = 3;
+}
+
+message ReleaseHoldResponse {
+  bool success = 1;
+  string hold_id = 2;
+  string status = 3;
+  int32 released_seat_count = 4;
+  string error_message = 5;
+}
+
+message GetHoldStatusRequest {
+  string hold_id = 1;
+}
+
+message GetHoldStatusResponse {
+  string hold_id = 1;
+  string show_id = 2;
+  string user_id = 3;
+  string status = 4;
+  string expires_at = 5;
+  repeated string seat_ids = 6;
+  string error_message = 7;
+}

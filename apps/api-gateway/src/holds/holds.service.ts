@@ -29,17 +29,23 @@ export class HoldsService {
     showId: string,
     dto: CreateHoldDto,
     userId: string,
+    idempotencyKey?: string,
   ): Promise<HoldResponseDto> {
     const inventoryUrl = process.env.INVENTORY_SERVICE_URL;
 
     if (inventoryUrl && !process.env.DISABLE_INVENTORY_PROXY) {
       try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'x-user-id': userId,
+        };
+        if (idempotencyKey) {
+          headers['idempotency-key'] = idempotencyKey;
+        }
+
         const res = await fetch(`${inventoryUrl}/inventory/shows/${showId}/holds`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-user-id': userId,
-          },
+          headers,
           body: JSON.stringify({
             seatIds: dto.seatIds,
             strategy: dto.strategy,

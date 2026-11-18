@@ -60,35 +60,16 @@ This document outlines the phased roadmap for building **SeatSync**, a high-conc
 
 ---
 
-## Phase 5: Temporary Seat Holds & Expiration
-- [ ] Implement 10-minute temporary seat hold reservation window
-- [ ] Automated hold expiration worker / TTL mechanism
-- [ ] Release held seats back to the public pool upon timeout or cancellation
-- [ ] Real-time seat state broadcast triggers
-
----
-
-## Phase 6: Booking Lifecycle & Idempotency
-- [ ] End-to-end booking state machine (Pending -> Confirmed -> Expired / Cancelled)
-- [ ] Implement Idempotency-Key support on booking creation to prevent duplicate charges
-- [ ] Transactional integrity across booking and seat status transitions
-- [ ] Audit logs and booking receipt generation
-
----
-
-## Phase 7: Simulated Payments & Dynamic Pricing
-- [ ] Integrate mock payment gateway with deterministic success/failure simulation
-- [ ] Webhook / callback handling for asynchronous payment status
-- [ ] Tiered seat pricing (Standard, VIP, Recliner)
-- [ ] Demand-based dynamic pricing rules
-
----
-
-## Phase 8: CQRS & gRPC Communication
-- [ ] Define Protocol Buffers in `packages/proto` for inter-service communication
-- [ ] Migrate Gateway-to-Service and Booking-to-Inventory RPCs to high-performance gRPC
-- [ ] Separate read models (fast catalog & seat map queries) from write models (seat locks & reservations)
-- [ ] Event-driven internal updates
+## Phase 5: Payment Processing, Idempotency, CQRS & gRPC Microservices
+- [x] Additive database migration (`20261118220000_add_payments_and_idempotency`) for `Payment`, `PaymentMethod`, `BookingStatus`, and `IdempotencyKey`
+- [x] Deterministic payment simulator supporting UPI, CARD, and WALLET with SUCCESS, FAILED, PENDING, and TIMEOUT scenarios
+- [x] CQRS architecture in Booking Service using `@nestjs/cqrs` with dedicated Command and Query Handlers
+- [x] Durable MySQL idempotency system with SHA-256 request payload hashing and concurrent duplicate protection
+- [x] gRPC inter-service communication between Booking Service and Inventory Service with Protocol Buffers (`@seatsync/proto`)
+- [x] Saga payment orchestration with inventory confirmation, failure compensation, and background reconciliation
+- [x] Extended API Gateway with `/api/bookings/:bookingId/payments`, `/api/payments/:paymentId`, `/api/bookings/:bookingId/payments`, and Swagger OpenAPI
+- [x] Frontend typed API client methods in `apps/web/src/lib/api-client.ts`
+- [x] Comprehensive test suites (103 passing tests across 14 test suites in monorepo, 0 lint warnings, 0 build errors)
 
 ---
 

@@ -4,6 +4,7 @@ import {
   Get,
   Param,
   Body,
+  Headers,
   UseGuards,
   HttpCode,
   HttpStatus,
@@ -13,6 +14,7 @@ import {
   ApiOperation,
   ApiResponse,
   ApiParam,
+  ApiHeader,
   ApiBearerAuth,
 } from '@nestjs/swagger';
 import { BookingsService } from './bookings.service';
@@ -20,11 +22,17 @@ import { CreateBookingDto } from './dto/create-booking.dto';
 import { BookingResponseDto } from './dto/booking-response.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { PaymentsService } from '../payments/payments.service';
+import { InitiatePaymentDto } from '../payments/dto/initiate-payment.dto';
+import { PaymentResponseDto } from '../payments/dto/payment-response.dto';
 
 @ApiTags('Bookings')
 @Controller('api/bookings')
 export class BookingsController {
-  constructor(private readonly bookingsService: BookingsService) {}
+  constructor(
+    private readonly bookingsService: BookingsService,
+    private readonly paymentsService: PaymentsService,
+  ) {}
 
   @Post()
   @UseGuards(JwtAuthGuard)
@@ -34,6 +42,11 @@ export class BookingsController {
     summary: 'Create a new movie ticket booking from an active seat hold',
     description:
       'Creates a booking with PENDING status and snapshots seat prices. Verifies hold ownership and unexpired status.',
+  })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: false,
+    description: 'Optional unique UUID client header for idempotent booking creation.',
   })
   @ApiResponse({
     status: HttpStatus.CREATED,
@@ -59,8 +72,9 @@ export class BookingsController {
   async createBooking(
     @Body() dto: CreateBookingDto,
     @CurrentUser() user: any,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ): Promise<BookingResponseDto> {
-    return this.bookingsService.createBooking(dto, user.id);
+    return this.bookingsService.createBooking(dto, user.id, idempotencyKey);
   }
 
   @Get('me')
@@ -141,5 +155,82 @@ export class BookingsController {
     @CurrentUser() user: any,
   ): Promise<BookingResponseDto> {
     return this.bookingsService.cancelBooking(id, user.id, user.role);
+  }
+
+  @Post(':bookingId/payments')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('JWT-auth')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Initiate simulated payment for a PENDING booking',
+    description:
+      'Processes a simulated payment (UPI, CARD, WALLET). On success, confirms inventory and updates booking to CONFIRMED.',
+  })
+  @ApiParam({ name: 'bookingId', description: 'Booking unique identifier' })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: false,
+    description: 'Optional unique UUID client header for idempotent payment processing.',
+  })
+  @ApiResponse({
+    status: HttpStatus.CREATED,
+    description: 'Payment processed successfully',
+    type: PaymentResponseDto,
+  })
+  @ApiResponse({
+    status: HttpStatus.CONFLICT,
+    description: 'Booking already confirmed, or duplicate idempotency key reuse',
+  })
+  @ApiResponse({
+    status: HttpStatus.FORBIDDEN,
+    description: 'You do not own this booking',
+  })
+  @ApiResponse({
+    status: HttpStatus.NOT_FOUND,
+    description: 'Booking not found',
+  })
+  async initiatePayment(
+    @Param('bookingId') bookingId: string,
+    @Body() dto: InitiatePaymentDto,
+    @CurrentUser() user: any,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ): Promise<PaymentResponseDto> {
+    return this.paymentsService.initiatePayment(
+      bookingId,
+      user.id,
+      dto,
+      idempotencyKey,
+    );
+  }
+
+  @Get(':bookingId/payments')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('JWT-auth')
+  @ApiOperation({
+    summary: 'Retrieve payment history for a specific booking',
+  })
+  @ApiParam({ name: 'bookingId', description: 'Booking unique identifier' })
+  @ApiResponse({
+    status: HttpStatus.OK,
+    description: 'List of payment attempts for this booking',
+    type: [PaymentResponseDto],
+  })
+  @ApiResponse({
+    status: HttpStatus.NOT_FOUND,
+    description: 'Booking not found',
+  })
+  @ApiResponse({
+    status: HttpStatus.FORBIDDEN,
+    description: 'Access denied: you do not own this booking',
+  })
+  async getBookingPayments(
+    @Param('bookingId') bookingId: string,
+    @CurrentUser() user: any,
+  ): Promise<PaymentResponseDto[]> {
+    return this.paymentsService.getBookingPayments(
+      bookingId,
+      user.id,
+      user.role,
+    );
   }
 }

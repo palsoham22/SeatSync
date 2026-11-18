@@ -3,8 +3,24 @@
   "version": "0.1.0",
   "private": true,
   "description": "gRPC Protocol Buffer contracts for SeatSync microservices",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./proto/*": "./proto/*"
+  },
   "scripts": {
-    "build": "node -e \"console.log('@seatsync/proto: build placeholder (Phase 8)')\"",
-    "lint": "node -e \"console.log('@seatsync/proto: lint placeholder (Phase 8)')\""
+    "build": "tsc",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.9",
+    "typescript": "^5.7.3"
   }
 }
