@@ -40,6 +40,13 @@ enum ShowSeatStatus {
   CONFIRMED
 }
 
+enum SeatHoldStatus {
+  ACTIVE
+  RELEASED
+  EXPIRED
+  BOOKED
+}
+
 enum BookingStatus {
   PENDING
   CONFIRMED
@@ -74,6 +81,7 @@ model User {
   updatedAt       DateTime         @updatedAt
 
   bookings        Booking[]
+  seatHolds       SeatHold[]
   idempotencyKeys IdempotencyKey[]
 
   @@map("users")
@@ -161,6 +169,7 @@ model Show {
   movie      Movie      @relation(fields: [movieId], references: [id], onDelete: Restrict)
   screen     Screen     @relation(fields: [screenId], references: [id], onDelete: Restrict)
   showSeats  ShowSeat[]
+  seatHolds  SeatHold[]
   bookings   Booking[]
 
   @@index([movieId])
@@ -176,18 +185,43 @@ model ShowSeat {
   status        ShowSeatStatus @default(AVAILABLE)
   version       Int            @default(0)
   holdExpiresAt DateTime?
+  holdId        String?
+  heldByUserId  String?
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 
   show          Show           @relation(fields: [showId], references: [id], onDelete: Cascade)
   seat          Seat           @relation(fields: [seatId], references: [id], onDelete: Restrict)
+  seatHold      SeatHold?      @relation(fields: [holdId], references: [id], onDelete: SetNull)
   bookingItems  BookingItem[]
 
   @@unique([showId, seatId])
   @@index([showId, status])
   @@index([seatId])
   @@index([holdExpiresAt])
+  @@index([holdId])
+  @@index([heldByUserId])
   @@map("show_seats")
+}
+
+model SeatHold {
+  id        String         @id @default(uuid())
+  showId    String
+  userId    String
+  status    SeatHoldStatus @default(ACTIVE)
+  expiresAt DateTime
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  show      Show           @relation(fields: [showId], references: [id], onDelete: Cascade)
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  showSeats ShowSeat[]
+
+  @@index([userId])
+  @@index([showId])
+  @@index([status])
+  @@index([expiresAt])
+  @@map("seat_holds")
 }
 
 model Booking {

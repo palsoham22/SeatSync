@@ -276,7 +276,46 @@ Exposes real-time auditorium seat maps with inventory status, dynamic availabili
 
 ---
 
-## 10. Current Implementation Status
+## 10. High-Concurrency Seat Locking & Booking Engine (Phase 4)
+
+### 10.1 Concurrency Locking Strategies
+
+SeatSync supports dual seat locking strategies, selectable via the `SEAT_LOCKING_STRATEGY` environment variable or per-request override (`strategy: 'PESSIMISTIC' | 'OPTIMISTIC'`):
+
+| Feature | Pessimistic Locking (`PESSIMISTIC`) | Optimistic Locking (`OPTIMISTIC`) |
+|---|---|---|
+| **Underlying Mechanism** | MySQL exclusive row locking via `SELECT ... FOR UPDATE` | Atomic conditional row version checking (`version = expected AND status = AVAILABLE`) |
+| **Deadlock Avoidance** | Deterministic lexicographical sorting of requested seat IDs (`ORDER BY id ASC`) before locking | Non-blocking version checks; conflicts caught via 0 rows affected |
+| **Contention Profile** | Ideal for **high contention** (blockbuster ticket drops where hundreds compete for identical seats simultaneously) | Ideal for **low-to-moderate contention** (general browsing where collisions are infrequent) |
+| **Database Overhead** | Holds row locks for the transaction duration | Zero row locks held; requires atomic `UPDATE` with version check |
+| **Failure Behavior** | Competing transaction waits briefly, then detects `HELD` state and aborts with 409 Conflict | Competing transaction detects modified row version and aborts with 409 Conflict |
+| **Atomicity** | All-or-nothing: if any seat is unavailable, transaction rolls back immediately; zero partial holds | All-or-nothing: if any seat's version changed, transaction rolls back immediately; zero partial holds |
+
+### 10.2 Seat Reservation & Holds Endpoints
+
+| Method | Endpoint | Description | Auth Required |
+|---|---|---|---|
+| `POST` | `/api/shows/:showId/holds` | Atomically reserve 5-minute temporary hold on requested seats. Supports `strategy: 'PESSIMISTIC' \| 'OPTIMISTIC'`. Returns hold ID, expiration, and price breakdown. | Yes (Bearer JWT) |
+| `DELETE` | `/api/holds/:holdId` | Release an active hold and immediately return seats to `AVAILABLE`. Enforces ownership (403 Forbidden for non-owners). | Yes (Bearer JWT) |
+
+### 10.3 Booking Lifecycle Endpoints
+
+| Method | Endpoint | Description | Auth Required |
+|---|---|---|---|
+| `POST` | `/api/bookings` | Create a movie ticket booking from an active, unexpired seat hold. Snapshots seat prices, sets booking to `PENDING`, marks hold `BOOKED`. Seats remain `HELD` until payment in Phase 7. | Yes (Bearer JWT) |
+| `GET` | `/api/bookings/me` | Fetch booking history for the authenticated user, ordered by creation date descending. | Yes (Bearer JWT) |
+| `GET` | `/api/bookings/:id` | Fetch full booking details by ID. Enforces ownership check (403 Forbidden unless owner or ADMIN). | Yes (Bearer JWT) |
+| `POST` | `/api/bookings/:id/cancel` | Cancel an existing `PENDING` booking and safely release all corresponding held seats back to `AVAILABLE`. | Yes (Bearer JWT) |
+
+### 10.4 Hold Expiration Background Worker
+
+- **Service**: Hosted within `apps/inventory-service` (`HoldExpirationWorker`).
+- **Mechanism**: Concurrency-safe recurring background sweep.
+- **Safety**: Only reclaims seats that are currently `HELD` and whose `holdExpiresAt <= NOW()`. Never alters `CONFIRMED` seats or newer holds. Idempotent and crash-resilient.
+
+---
+
+## 11. Current Implementation Status
 
 **Phase 1: Project Foundation** is complete:
 - Initialized pnpm monorepo workspace.
@@ -302,3 +341,14 @@ Exposes real-time auditorium seat maps with inventory status, dynamic availabili
 - Integrated Swagger / OpenAPI documentation on `/api/docs`.
 - Built typed API client and login/register pages in Next.js web application.
 - Verified unit test suites (32 tests across API Gateway and Inventory Service), linting (0 errors), monorepo build, and live API endpoints against MySQL 8.4 on port 3307.
+
+**Phase 4: High-Concurrency Seat Locking & Booking Engine** is complete:
+- Designed additive database migration (`20261118180000_add_seat_holds`) adding `seat_holds` table and nullable hold ownership fields to `show_seats` without modifying seed records.
+- Implemented Pessimistic Locking using MySQL transactions, parameterized `SELECT ... FOR UPDATE`, and deterministic sorted row order to eliminate circular deadlocks.
+- Implemented Optimistic Locking using atomic conditional version verification (`ShowSeat.version`).
+- Implemented 5-minute temporary seat hold reservation and release engine with ownership authorization.
+- Implemented Booking lifecycle engine with price snapshotting, `PENDING` order state machine, and cancellation with safe seat release.
+- Implemented background `HoldExpirationWorker` in Inventory Service to periodically reclaim expired held seats safely.
+- Added typed client methods in Next.js frontend (`apps/web/src/lib/api-client.ts`) for holds and bookings.
+- Documented all new endpoints in Swagger / OpenAPI at `/api/docs`.
+- Executed 65 automated tests across 9 test suites (unit tests + real MySQL concurrency stress tests verifying zero double booking, atomicity, and deadlock prevention under simultaneous load).

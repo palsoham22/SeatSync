@@ -106,6 +106,65 @@ export interface SeatAvailabilityResponse {
   rows: Record<string, SeatAvailabilityItem[]>;
 }
 
+export interface HeldSeatItem {
+  seatId: string;
+  row: string;
+  seatNumber: string;
+  seatType: 'REGULAR' | 'PREMIUM' | 'RECLINER';
+  price: number;
+}
+
+export interface SeatHold {
+  holdId: string;
+  showId: string;
+  userId: string;
+  status: 'ACTIVE' | 'RELEASED' | 'EXPIRED' | 'BOOKED';
+  seatIds: string[];
+  expiresAt: string;
+  totalPrice: number;
+  seats: HeldSeatItem[];
+  lockingStrategy: 'PESSIMISTIC' | 'OPTIMISTIC';
+}
+
+export interface BookingSeatItem {
+  id: string;
+  showSeatId: string;
+  seatId: string;
+  row: string;
+  seatNumber: string;
+  seatType: 'REGULAR' | 'PREMIUM' | 'RECLINER';
+  price: number;
+}
+
+export interface Booking {
+  id: string;
+  userId: string;
+  showId: string;
+  status: 'PENDING' | 'CONFIRMED' | 'CANCELLED' | 'EXPIRED';
+  totalAmount: number;
+  createdAt: string;
+  updatedAt: string;
+  movie: {
+    id: string;
+    title: string;
+    duration: number;
+  };
+  theatre: {
+    id: string;
+    name: string;
+    city: string;
+  };
+  screen: {
+    id: string;
+    name: string;
+  };
+  show: {
+    startTime: string;
+    endTime: string;
+  };
+  items: BookingSeatItem[];
+}
+
 class ApiError extends Error {
   constructor(public status: number, message: string, public data?: unknown) {
     super(message);
@@ -206,5 +265,53 @@ export const apiClient = {
     get: (id: string) => request<Show>(`/api/shows/${id}`),
 
     getSeats: (showId: string) => request<SeatAvailabilityResponse>(`/api/shows/${showId}/seats`),
+  },
+
+  holds: {
+    create: (
+      showId: string,
+      seatIds: string[],
+      token: string,
+      strategy?: 'PESSIMISTIC' | 'OPTIMISTIC',
+    ) =>
+      request<SeatHold>(`/api/shows/${showId}/holds`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ seatIds, strategy }),
+      }),
+
+    release: (holdId: string, token: string) =>
+      request<{ message: string; holdId: string }>(`/api/holds/${holdId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+  },
+
+  bookings: {
+    create: (
+      data: { holdId: string; showId: string; seatIds?: string[] },
+      token: string,
+    ) =>
+      request<Booking>('/api/bookings', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: JSON.stringify(data),
+      }),
+
+    getMyBookings: (token: string) =>
+      request<Booking[]>('/api/bookings/me', {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+
+    get: (id: string, token: string) =>
+      request<Booking>(`/api/bookings/${id}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+
+    cancel: (id: string, token: string) =>
+      request<Booking>(`/api/bookings/${id}/cancel`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }),
   },
 };

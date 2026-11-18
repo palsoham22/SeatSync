@@ -1,9 +1,20 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Logger,
+} from '@nestjs/common';
 import {
   PrismaService,
+  Prisma,
   ShowSeatStatus,
   SeatType,
+  SeatHoldStatus,
 } from '@seatsync/database';
+import { CreateHoldDto } from './dto/create-hold.dto';
+import { HoldResponseDto, HeldSeatItem } from './dto/hold-response.dto';
 
 export interface InventorySeatItem {
   id: string;
@@ -50,6 +61,8 @@ export interface InventorySeatAvailabilityResponse {
 
 @Injectable()
 export class InventoryService {
+  private readonly logger = new Logger(InventoryService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async getSeatAvailability(showId: string): Promise<InventorySeatAvailabilityResponse> {
@@ -181,5 +194,507 @@ export class InventoryService {
       seats,
       rows,
     };
+  }
+
+  /**
+   * Create temporary seat hold with high-concurrency safety.
+   * Supports both PESSIMISTIC (SELECT ... FOR UPDATE) and OPTIMISTIC (version checking) strategies.
+   */
+  async createHold(
+    showId: string,
+    dto: CreateHoldDto,
+    userId: string,
+  ): Promise<HoldResponseDto> {
+    const { seatIds } = dto;
+
+    // 1. Input validations
+    if (!seatIds || !Array.isArray(seatIds) || seatIds.length === 0) {
+      throw new BadRequestException('seatIds must be a non-empty array of seat IDs.');
+    }
+
+    const uniqueSeatIds = new Set(seatIds);
+    if (uniqueSeatIds.size !== seatIds.length) {
+      throw new BadRequestException('Duplicate seat IDs in selection.');
+    }
+
+    // 2. Validate show exists
+    const show = await this.prisma.show.findUnique({
+      where: { id: showId },
+      include: { screen: true },
+    });
+
+    if (!show) {
+      throw new NotFoundException(`Show with ID "${showId}" not found.`);
+    }
+
+    // 3. Validate every requested seat belongs to the selected show's screen
+    const physicalSeats = await this.prisma.seat.findMany({
+      where: {
+        id: { in: seatIds },
+        screenId: show.screenId,
+      },
+    });
+
+    if (physicalSeats.length !== seatIds.length) {
+      throw new BadRequestException(
+        'One or more requested seats do not belong to this show auditorium.',
+      );
+    }
+
+    // 4. Calculate prices
+    const basePrice = Number(show.basePrice);
+    const seatMap = new Map<string, typeof physicalSeats[0]>();
+    const priceMap = new Map<string, number>();
+
+    for (const seat of physicalSeats) {
+      seatMap.set(seat.id, seat);
+      let p = basePrice;
+      if (seat.seatType === SeatType.PREMIUM) p += 50.0;
+      else if (seat.seatType === SeatType.RECLINER) p += 100.0;
+      priceMap.set(seat.id, p);
+    }
+
+    const totalPrice = seatIds.reduce(
+      (acc, id) => acc + (priceMap.get(id) || basePrice),
+      0,
+    );
+
+    // 5. Expiration time (5 minutes backend calculated)
+    const holdDurationMs = 5 * 60 * 1000;
+    const expiresAt = new Date(Date.now() + holdDurationMs);
+
+    // 6. Strategy selection
+    const activeStrategy =
+      dto.strategy ||
+      (process.env.SEAT_LOCKING_STRATEGY as 'PESSIMISTIC' | 'OPTIMISTIC') ||
+      'PESSIMISTIC';
+
+    if (activeStrategy === 'OPTIMISTIC') {
+      return this.executeOptimisticHold({
+        showId,
+        seatIds,
+        userId,
+        expiresAt,
+        totalPrice,
+        physicalSeats,
+        priceMap,
+      });
+    }
+
+    return this.executePessimisticHold({
+      showId,
+      seatIds,
+      userId,
+      expiresAt,
+      totalPrice,
+      physicalSeats,
+      priceMap,
+    });
+  }
+
+  /**
+   * PESSIMISTIC LOCKING IMPLEMENTATION
+   * Uses MySQL transactions with SELECT ... FOR UPDATE in sorted order.
+   */
+  private async executePessimisticHold(params: {
+    showId: string;
+    seatIds: string[];
+    userId: string;
+    expiresAt: Date;
+    totalPrice: number;
+    physicalSeats: Array<{
+      id: string;
+      row: string;
+      seatNumber: string;
+      seatType: SeatType;
+    }>;
+    priceMap: Map<string, number>;
+  }): Promise<HoldResponseDto> {
+    const {
+      showId,
+      seatIds,
+      userId,
+      expiresAt,
+      totalPrice,
+      physicalSeats,
+      priceMap,
+    } = params;
+
+    // Sort seat IDs in lexicographical order to eliminate circular wait deadlocks
+    const sortedSeatIds = [...seatIds].sort();
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        // Parameterized SELECT ... FOR UPDATE with explicit ORDER BY
+        const lockedRows = await tx.$queryRaw<
+          Array<{
+            id: string;
+            showId: string;
+            seatId: string;
+            status: ShowSeatStatus;
+            version: number;
+            holdExpiresAt: Date | null;
+            holdId: string | null;
+            heldByUserId: string | null;
+          }>
+        >`
+          SELECT id, showId, seatId, status, version, holdExpiresAt, holdId, heldByUserId
+          FROM show_seats
+          WHERE showId = ${showId} AND seatId IN (${Prisma.join(sortedSeatIds)})
+          ORDER BY id ASC
+          FOR UPDATE
+        `;
+
+        if (lockedRows.length !== sortedSeatIds.length) {
+          throw new BadRequestException(
+            'One or more requested show seat inventory records do not exist.',
+          );
+        }
+
+        const now = new Date();
+        const unavailableSeats: string[] = [];
+
+        for (const row of lockedRows) {
+          const isExpiredHold =
+            row.status === ShowSeatStatus.HELD &&
+            row.holdExpiresAt !== null &&
+            new Date(row.holdExpiresAt) <= now;
+
+          const isAvailable =
+            row.status === ShowSeatStatus.AVAILABLE || isExpiredHold;
+
+          if (!isAvailable) {
+            unavailableSeats.push(row.seatId);
+          }
+        }
+
+        if (unavailableSeats.length > 0) {
+          throw new ConflictException(
+            `The following seats are currently unavailable: ${unavailableSeats.join(', ')}`,
+          );
+        }
+
+        // Create the SeatHold record
+        const hold = await tx.seatHold.create({
+          data: {
+            showId,
+            userId,
+            status: SeatHoldStatus.ACTIVE,
+            expiresAt,
+          },
+        });
+
+        // Atomically update all locked show_seats
+        const lockedRowIds = lockedRows.map((r) => r.id);
+        await tx.$executeRaw`
+          UPDATE show_seats
+          SET status = ${ShowSeatStatus.HELD},
+              holdExpiresAt = ${expiresAt},
+              holdId = ${hold.id},
+              heldByUserId = ${userId},
+              version = version + 1
+          WHERE id IN (${Prisma.join(lockedRowIds)})
+        `;
+
+        const heldSeats: HeldSeatItem[] = physicalSeats.map((s) => ({
+          seatId: s.id,
+          row: s.row,
+          seatNumber: s.seatNumber,
+          seatType: s.seatType,
+          price: priceMap.get(s.id) || 0,
+        }));
+
+        return {
+          holdId: hold.id,
+          showId,
+          userId,
+          status: SeatHoldStatus.ACTIVE,
+          seatIds,
+          expiresAt,
+          totalPrice,
+          seats: heldSeats,
+          lockingStrategy: 'PESSIMISTIC',
+        };
+      },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+        timeout: 10000,
+      },
+    );
+  }
+
+  /**
+   * OPTIMISTIC LOCKING IMPLEMENTATION
+   * Uses row version checking with atomic conditional UPDATEs.
+   */
+  private async executeOptimisticHold(params: {
+    showId: string;
+    seatIds: string[];
+    userId: string;
+    expiresAt: Date;
+    totalPrice: number;
+    physicalSeats: Array<{
+      id: string;
+      row: string;
+      seatNumber: string;
+      seatType: SeatType;
+    }>;
+    priceMap: Map<string, number>;
+  }): Promise<HoldResponseDto> {
+    const {
+      showId,
+      seatIds,
+      userId,
+      expiresAt,
+      totalPrice,
+      physicalSeats,
+      priceMap,
+    } = params;
+
+    const sortedSeatIds = [...seatIds].sort();
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const now = new Date();
+
+        // 1. Read current versions
+        const existingRows = await tx.showSeat.findMany({
+          where: {
+            showId,
+            seatId: { in: sortedSeatIds },
+          },
+          orderBy: { id: 'asc' },
+        });
+
+        if (existingRows.length !== sortedSeatIds.length) {
+          throw new BadRequestException(
+            'One or more requested show seat inventory records do not exist.',
+          );
+        }
+
+        const unavailableSeats: string[] = [];
+        for (const row of existingRows) {
+          const isExpiredHold =
+            row.status === ShowSeatStatus.HELD &&
+            row.holdExpiresAt !== null &&
+            new Date(row.holdExpiresAt) <= now;
+
+          const isAvailable =
+            row.status === ShowSeatStatus.AVAILABLE || isExpiredHold;
+
+          if (!isAvailable) {
+            unavailableSeats.push(row.seatId);
+          }
+        }
+
+        if (unavailableSeats.length > 0) {
+          throw new ConflictException(
+            `The following seats are currently unavailable: ${unavailableSeats.join(', ')}`,
+          );
+        }
+
+        // 2. Create the SeatHold record
+        const hold = await tx.seatHold.create({
+          data: {
+            showId,
+            userId,
+            status: SeatHoldStatus.ACTIVE,
+            expiresAt,
+          },
+        });
+
+        // 3. Atomically update each row conditional on its read version
+        for (const row of existingRows) {
+          const updatedCount = await tx.$executeRaw`
+            UPDATE show_seats
+            SET status = ${ShowSeatStatus.HELD},
+                holdExpiresAt = ${expiresAt},
+                holdId = ${hold.id},
+                heldByUserId = ${userId},
+                version = version + 1
+            WHERE id = ${row.id}
+              AND version = ${row.version}
+              AND (status = 'AVAILABLE' OR (status = 'HELD' AND holdExpiresAt <= ${now}))
+          `;
+
+          if (updatedCount === 0) {
+            // Concurrency collision detected!
+            throw new ConflictException(
+              `Seat "${row.seatId}" was modified concurrently by another transaction. Reservation aborted.`,
+            );
+          }
+        }
+
+        const heldSeats: HeldSeatItem[] = physicalSeats.map((s) => ({
+          seatId: s.id,
+          row: s.row,
+          seatNumber: s.seatNumber,
+          seatType: s.seatType,
+          price: priceMap.get(s.id) || 0,
+        }));
+
+        return {
+          holdId: hold.id,
+          showId,
+          userId,
+          status: SeatHoldStatus.ACTIVE,
+          seatIds,
+          expiresAt,
+          totalPrice,
+          seats: heldSeats,
+          lockingStrategy: 'OPTIMISTIC',
+        };
+      },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+        timeout: 10000,
+      },
+    );
+  }
+
+  /**
+   * Release an active hold and return seats to AVAILABLE.
+   * Only the owner of the hold can release it.
+   */
+  async releaseHold(
+    holdId: string,
+    userId: string,
+  ): Promise<{ message: string; holdId: string }> {
+    return this.prisma.$transaction(async (tx) => {
+      const hold = await tx.seatHold.findUnique({
+        where: { id: holdId },
+      });
+
+      if (!hold) {
+        throw new NotFoundException(`Hold with ID "${holdId}" not found.`);
+      }
+
+      if (hold.userId !== userId) {
+        throw new ForbiddenException(
+          'You do not have permission to release this hold.',
+        );
+      }
+
+      if (hold.status === SeatHoldStatus.RELEASED) {
+        return { message: 'Hold has already been released.', holdId };
+      }
+
+      // Mark the hold as RELEASED
+      await tx.seatHold.update({
+        where: { id: holdId },
+        data: { status: SeatHoldStatus.RELEASED },
+      });
+
+      // Release only show_seats belonging to this hold
+      await tx.showSeat.updateMany({
+        where: { holdId },
+        data: {
+          status: ShowSeatStatus.AVAILABLE,
+          holdExpiresAt: null,
+          holdId: null,
+          heldByUserId: null,
+        },
+      });
+
+      return { message: 'Hold successfully released.', holdId };
+    });
+  }
+
+  /**
+   * Internal verification for Booking Service.
+   * Verifies that the hold is active, unexpired, and belongs to the user.
+   */
+  async verifyAndConsumeHold(
+    holdId: string,
+    userId: string,
+  ): Promise<{
+    holdId: string;
+    showId: string;
+    userId: string;
+    items: Array<{ showSeatId: string; price: number }>;
+    totalAmount: number;
+  }> {
+    return this.prisma.$transaction(async (tx) => {
+      const hold = await tx.seatHold.findUnique({
+        where: { id: holdId },
+        include: {
+          show: true,
+          showSeats: {
+            include: { seat: true },
+          },
+        },
+      });
+
+      if (!hold) {
+        throw new NotFoundException(`Hold with ID "${holdId}" not found.`);
+      }
+
+      if (hold.userId !== userId) {
+        throw new ForbiddenException(
+          'You do not have permission to book this hold.',
+        );
+      }
+
+      if (hold.status !== SeatHoldStatus.ACTIVE) {
+        throw new ConflictException(
+          `Hold is not active (current status: ${hold.status}).`,
+        );
+      }
+
+      if (new Date(hold.expiresAt) <= new Date()) {
+        throw new ConflictException(
+          'Hold has expired. Please select and hold your seats again.',
+        );
+      }
+
+      // Mark hold as BOOKED
+      await tx.seatHold.update({
+        where: { id: holdId },
+        data: { status: SeatHoldStatus.BOOKED },
+      });
+
+      const basePrice = Number(hold.show.basePrice);
+      const items = hold.showSeats.map((ss) => {
+        let p = basePrice;
+        if (ss.seat.seatType === SeatType.PREMIUM) p += 50.0;
+        else if (ss.seat.seatType === SeatType.RECLINER) p += 100.0;
+        return {
+          showSeatId: ss.id,
+          price: p,
+        };
+      });
+
+      const totalAmount = items.reduce((acc, curr) => acc + curr.price, 0);
+
+      return {
+        holdId: hold.id,
+        showId: hold.showId,
+        userId: hold.userId,
+        items,
+        totalAmount,
+      };
+    });
+  }
+
+  /**
+   * Release seats when a booking is cancelled.
+   */
+  async cancelBookingHold(holdId: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.seatHold.updateMany({
+        where: { id: holdId },
+        data: { status: SeatHoldStatus.RELEASED },
+      });
+
+      await tx.showSeat.updateMany({
+        where: { holdId },
+        data: {
+          status: ShowSeatStatus.AVAILABLE,
+          holdExpiresAt: null,
+          holdId: null,
+          heldByUserId: null,
+        },
+      });
+    });
   }
 }

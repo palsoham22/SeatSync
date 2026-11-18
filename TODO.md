@@ -48,11 +48,15 @@ This document outlines the phased roadmap for building **SeatSync**, a high-conc
 
 ---
 
-## Phase 4: Seat Inventory & Concurrency Control
-- [ ] Model seat inventory per show (available, held, booked, locked)
-- [ ] Implement atomic seat selection mechanisms
-- [ ] Prevent race conditions during simultaneous booking attempts
-- [ ] Apply database-level row locking / pessimistic and optimistic concurrency patterns
+## Phase 4: High-Concurrency Seat Locking & Booking Engine
+- [x] Additive `seat_holds` database model and migration without modifying seed data
+- [x] Temporary seat reservation system (`POST /api/shows/:showId/holds`, `DELETE /api/holds/:holdId`) with 5-minute TTL
+- [x] Concurrency-safe Pessimistic Locking with deterministic sorted `SELECT ... FOR UPDATE` (deadlock avoidance)
+- [x] Concurrency-safe Optimistic Locking using atomic conditional version checks (`SEAT_LOCKING_STRATEGY=OPTIMISTIC`)
+- [x] End-to-end Booking engine (`POST /api/bookings`, `GET /api/bookings/me`, `GET /api/bookings/:id`, `POST /api/bookings/:id/cancel`)
+- [x] Background `HoldExpirationWorker` for automated sweep of expired seat holds
+- [x] Frontend typed API client methods in `apps/web/src/lib/api-client.ts`
+- [x] Automated test suites with 65 passing tests (including real MySQL multi-client concurrency tests)
 
 ---
 
