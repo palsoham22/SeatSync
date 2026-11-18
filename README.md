@@ -221,7 +221,62 @@ Running `pnpm --filter @seatsync/database prisma:seed` populates:
 
 ---
 
-## 9. Current Implementation Status
+## 9. Authentication, Catalog & Seat Availability APIs (Phase 3)
+
+### 9.1 Interactive API Documentation (Swagger / OpenAPI)
+
+Interactive Swagger UI documentation is available on the API Gateway:
+- **URL**: [http://localhost:3001/api/docs](http://localhost:3001/api/docs)
+- Complete schemas, DTO validations, bearer token authorization, and interactive request testing.
+
+### 9.2 Authentication Endpoints (`/api/auth`)
+
+| Method | Endpoint | Description | Auth Required |
+|---|---|---|---|
+| `POST` | `/api/auth/register` | Register a new user (`name`, `email`, `password`). Hashes with `bcryptjs` and returns JWT. | No |
+| `POST` | `/api/auth/login` | Authenticate user credentials and return a signed JWT access token. | No |
+| `GET` | `/api/auth/me` | Fetch authenticated user profile via Bearer token (never returns password hash). | Yes (Bearer JWT) |
+
+#### Role Authorization:
+- `ADMIN`: Cinema administrators with privileged access.
+- `CUSTOMER` / `USER`: Standard ticket-booking customers.
+
+### 9.3 Catalog Endpoints (`/api/movies`, `/api/theatres`, `/api/shows`)
+
+| Method | Endpoint | Query Parameters | Description |
+|---|---|---|---|
+| `GET` | `/api/movies` | `status`, `genre`, `search`, `page`, `limit` | Paginated movie browsing with optional filtering. |
+| `GET` | `/api/movies/:id` | — | Get detailed movie information by ID. |
+| `GET` | `/api/movies/:id/shows` | `city`, `date` (YYYY-MM-DD) | Fetch upcoming scheduled shows for a movie. |
+| `GET` | `/api/theatres` | `city`, `page`, `limit` | Paginated theatre directory with city filter. |
+| `GET` | `/api/theatres/:id` | — | Get theatre details and screen layout. |
+| `GET` | `/api/theatres/:id/screens` | — | Get all screens / auditoriums for a theatre. |
+| `GET` | `/api/shows` | `movieId`, `theatreId`, `screenId`, `date`, `page`, `limit` | Browse scheduled shows with cross-filters. |
+| `GET` | `/api/shows/:id` | — | Get detailed show information by ID. |
+
+### 9.4 Real-Time Seat Availability (`/api/shows/:showId/seats`)
+
+Exposes real-time auditorium seat maps with inventory status, dynamic availability calculation, and seat pricing:
+
+- **Endpoint**: `GET /api/shows/:showId/seats`
+- **Ownership**: Managed by `InventoryService` domain logic, exposed through API Gateway.
+- **Seat Grouping**: Returns flat list of seats and grouped by auditorium rows (e.g., `rows.A`, `rows.B`).
+- **Dynamic Hold Resolution**: If a seat status is `HELD` in the database but `holdExpiresAt <= now`, the API calculates `effectiveStatus: AVAILABLE` and `isAvailable: true` without mutating database state during read-only queries.
+- **Tiered Pricing Calculation**:
+  - `REGULAR`: `basePrice`
+  - `PREMIUM`: `basePrice + $50`
+  - `RECLINER`: `basePrice + $100`
+
+### 9.5 Frontend Web Application (`apps/web`)
+
+- **Typed API Client**: Reusable TypeScript client in `apps/web/src/lib/api-client.ts` for all auth, catalog, and seat map queries.
+- **Sign In Page**: `http://localhost:3000/login` — authenticate seeded or newly created users.
+- **Registration Page**: `http://localhost:3000/register` — create new customer accounts.
+- **Landing Page**: `http://localhost:3000` — updated status header linking to login, registration, and Swagger docs.
+
+---
+
+## 10. Current Implementation Status
 
 **Phase 1: Project Foundation** is complete:
 - Initialized pnpm monorepo workspace.
@@ -238,3 +293,12 @@ Running `pnpm --filter @seatsync/database prisma:seed` populates:
 - Created baseline SQL migration (`20261118120000_init`).
 - Created repeatable, idempotent database seed script (`prisma/seed.ts`) with bcrypt-hashed passwords.
 - Verified schema validation, Prisma Client generation, TypeScript compilation, monorepo build, and linting across all packages.
+
+**Phase 3: Authentication, Catalog APIs & Seat Availability** is complete:
+- Implemented JWT authentication in API Gateway with bcrypt password hashing and safe response DTOs.
+- Implemented `JwtAuthGuard`, `RolesGuard` (`@Roles('ADMIN')`, `@Roles('CUSTOMER')`), and `@CurrentUser()` decorator.
+- Implemented Catalog APIs for Movies, Theatres, Screens, and Shows with pagination and query filters.
+- Implemented Seat Availability API with dynamic expired hold calculation and tiered pricing layout.
+- Integrated Swagger / OpenAPI documentation on `/api/docs`.
+- Built typed API client and login/register pages in Next.js web application.
+- Verified unit test suites (32 tests across API Gateway and Inventory Service), linting (0 errors), monorepo build, and live API endpoints against MySQL 8.4 on port 3307.

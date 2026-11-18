@@ -32,11 +32,19 @@ This document outlines the phased roadmap for building **SeatSync**, a high-conc
 
 ---
 
-## Phase 3: Authentication & Movie/Show APIs
-- [ ] Implement JWT-based authentication in API Gateway
-- [ ] User registration, login, and role-based access control (Admin vs. Customer)
-- [ ] Movie catalog management and theater show scheduling endpoints
-- [ ] Public browse APIs for upcoming movies, auditoriums, and showtimes
+## Phase 3: Authentication, Catalog APIs & Seat Availability (Completed)
+- [x] Implement JWT-based authentication in API Gateway
+- [x] User registration with bcrypt password hashing and duplicate email rejection (409 Conflict)
+- [x] User login and signed JWT access token issuance
+- [x] Safe user response DTO (never exposing `passwordHash`)
+- [x] Role-based access control (`JwtAuthGuard`, `RolesGuard`, `@Roles('ADMIN', 'CUSTOMER')`, `@CurrentUser()`)
+- [x] Catalog browse APIs for Movies (`GET /api/movies`, `GET /api/movies/:id`, `GET /api/movies/:id/shows`)
+- [x] Catalog browse APIs for Theatres and Screens (`GET /api/theatres`, `GET /api/theatres/:id`, `GET /api/theatres/:id/screens`)
+- [x] Show browsing with cross-filters (`GET /api/shows`, `GET /api/shows/:id`)
+- [x] Read-only real-time Seat Availability API (`GET /api/shows/:showId/seats`) with dynamic expired hold calculation
+- [x] Swagger OpenAPI interactive documentation on `/api/docs`
+- [x] Web client authentication integration (`apps/web/src/lib/api-client.ts`, `/login`, `/register`)
+- [x] Comprehensive test suites (32 unit tests across API Gateway and Inventory Service)
 
 ---
 

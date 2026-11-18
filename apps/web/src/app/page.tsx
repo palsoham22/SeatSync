@@ -1,3 +1,5 @@
+import Link from 'next/link';
+
 export default function HomePage() {
   const services = [
     {
@@ -43,9 +45,33 @@ export default function HomePage() {
       <div className="max-w-5xl mx-auto space-y-12">
         {/* Header Section */}
         <header className="space-y-4 border-b border-slate-800 pb-8">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-            <span className="w-2 h-2 rounded-full bg-indigo-400 animate-pulse"></span>
-            Phase 1: Monorepo Foundation
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+              <span className="w-2 h-2 rounded-full bg-indigo-400 animate-pulse"></span>
+              Phase 3: Auth &amp; Catalog APIs Active
+            </div>
+            <div className="flex items-center gap-3 text-xs">
+              <Link
+                href="/login"
+                className="px-3.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800 transition-colors"
+              >
+                Sign In
+              </Link>
+              <Link
+                href="/register"
+                className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition-colors"
+              >
+                Register
+              </Link>
+              <a
+                href="http://localhost:3001/api/docs"
+                target="_blank"
+                rel="noreferrer"
+                className="px-3.5 py-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-indigo-300 hover:bg-indigo-500/20 transition-colors"
+              >
+                Swagger API Docs ↗
+              </a>
+            </div>
           </div>
           <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight text-white">
             Seat<span className="text-indigo-400">Sync</span>
