@@ -1,0 +1,262 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ------------------------------------------------------
+// Enums
+// ------------------------------------------------------
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum MovieStatus {
+  UPCOMING
+  NOW_SHOWING
+  ENDED
+}
+
+enum SeatType {
+  REGULAR
+  PREMIUM
+  RECLINER
+}
+
+enum ShowStatus {
+  SCHEDULED
+  CANCELLED
+  COMPLETED
+}
+
+enum ShowSeatStatus {
+  AVAILABLE
+  HELD
+  CONFIRMED
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  EXPIRED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  REFUNDED
+}
+
+enum IdempotencyStatus {
+  STARTED
+  COMPLETED
+  FAILED
+}
+
+// ------------------------------------------------------
+// Models
+// ------------------------------------------------------
+
+model User {
+  id              String           @id @default(uuid())
+  name            String
+  email           String           @unique
+  passwordHash    String
+  role            UserRole         @default(USER)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  bookings        Booking[]
+  idempotencyKeys IdempotencyKey[]
+
+  @@map("users")
+}
+
+model Movie {
+  id          String      @id @default(uuid())
+  title       String
+  description String      @db.Text
+  language    String
+  genre       String
+  duration    Int         // duration in minutes
+  releaseDate DateTime
+  posterUrl   String?
+  status      MovieStatus @default(NOW_SHOWING)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  shows       Show[]
+
+  @@index([status])
+  @@index([title])
+  @@map("movies")
+}
+
+model Theatre {
+  id        String   @id @default(uuid())
+  name      String
+  address   String
+  city      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  screens   Screen[]
+
+  @@index([city])
+  @@map("theatres")
+}
+
+model Screen {
+  id         String   @id @default(uuid())
+  name       String
+  theatreId  String
+  totalSeats Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  theatre    Theatre  @relation(fields: [theatreId], references: [id], onDelete: Cascade)
+  seats      Seat[]
+  shows      Show[]
+
+  @@unique([theatreId, name])
+  @@index([theatreId])
+  @@map("screens")
+}
+
+model Seat {
+  id         String    @id @default(uuid())
+  screenId   String
+  seatNumber String
+  row        String
+  seatType   SeatType  @default(REGULAR)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  screen     Screen     @relation(fields: [screenId], references: [id], onDelete: Cascade)
+  showSeats  ShowSeat[]
+
+  @@unique([screenId, row, seatNumber])
+  @@index([screenId])
+  @@map("seats")
+}
+
+model Show {
+  id         String     @id @default(uuid())
+  movieId    String
+  screenId   String
+  startTime  DateTime
+  endTime    DateTime
+  basePrice  Decimal    @db.Decimal(10, 2)
+  status     ShowStatus @default(SCHEDULED)
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  movie      Movie      @relation(fields: [movieId], references: [id], onDelete: Restrict)
+  screen     Screen     @relation(fields: [screenId], references: [id], onDelete: Restrict)
+  showSeats  ShowSeat[]
+  bookings   Booking[]
+
+  @@index([movieId])
+  @@index([screenId, startTime])
+  @@index([startTime])
+  @@map("shows")
+}
+
+model ShowSeat {
+  id            String         @id @default(uuid())
+  showId        String
+  seatId        String
+  status        ShowSeatStatus @default(AVAILABLE)
+  version       Int            @default(0)
+  holdExpiresAt DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  show          Show           @relation(fields: [showId], references: [id], onDelete: Cascade)
+  seat          Seat           @relation(fields: [seatId], references: [id], onDelete: Restrict)
+  bookingItems  BookingItem[]
+
+  @@unique([showId, seatId])
+  @@index([showId, status])
+  @@index([seatId])
+  @@index([holdExpiresAt])
+  @@map("show_seats")
+}
+
+model Booking {
+  id             String        @id @default(uuid())
+  userId         String
+  showId         String
+  status         BookingStatus @default(PENDING)
+  totalAmount    Decimal       @db.Decimal(10, 2)
+  idempotencyKey String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  user           User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  show           Show          @relation(fields: [showId], references: [id], onDelete: Restrict)
+  items          BookingItem[]
+  payment        Payment?
+
+  @@index([userId])
+  @@index([showId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("bookings")
+}
+
+model BookingItem {
+  id            String   @id @default(uuid())
+  bookingId     String
+  showSeatId    String
+  priceSnapshot Decimal  @db.Decimal(10, 2)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  booking       Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  showSeat      ShowSeat @relation(fields: [showSeatId], references: [id], onDelete: Restrict)
+
+  @@unique([bookingId, showSeatId])
+  @@index([showSeatId])
+  @@map("booking_items")
+}
+
+model Payment {
+  id                    String        @id @default(uuid())
+  bookingId             String        @unique
+  amount                Decimal       @db.Decimal(10, 2)
+  status                PaymentStatus @default(PENDING)
+  provider              String
+  providerTransactionId String?       @unique
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  booking               Booking       @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+
+  @@index([status])
+  @@map("payments")
+}
+
+model IdempotencyKey {
+  id          String            @id @default(uuid())
+  userId      String
+  key         String
+  requestHash String
+  response    Json?
+  status      IdempotencyStatus @default(STARTED)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key])
+  @@index([userId])
+  @@map("idempotency_keys")
+}

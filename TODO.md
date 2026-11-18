@@ -18,14 +18,17 @@ This document outlines the phased roadmap for building **SeatSync**, a high-conc
 
 ---
 
-## Phase 2: Database Schema & Prisma Setup
-- [ ] Setup MySQL 8.4 connection configuration in `packages/database`
-- [ ] Define relational models with Prisma:
-  - Users, Roles, and Auth
-  - Movies, Theaters, Auditoriums, Shows, and Seat layouts
-  - Bookings, Tickets, and Hold reservations
-- [ ] Define strict table ownership boundaries (Inventory vs. Booking)
-- [ ] Generate migrations and Prisma Client integration
+## Phase 2: Database Schema & Prisma Setup (Completed)
+- [x] Setup MySQL 8.4 Community Server (port 3307) connection configuration in `packages/database`
+- [x] Define relational models with Prisma:
+  - Users, Roles (ADMIN, USER), and bcrypt password hashing
+  - Movies, Theatres, Screens, Shows, and Seat layouts
+  - Bookings, BookingItems with price snapshot, Payments, and IdempotencyKeys
+  - ShowSeat inventory with versioning and hold expiration timestamps
+- [x] Define strict table ownership boundaries (Inventory vs. Booking vs. Catalog)
+- [x] Generate initial migration SQL (`20261118120000_init`) and Prisma Client integration
+- [x] Implement NestJS `PrismaService` and singleton database client
+- [x] Implement repeatable seed script (`prisma/seed.ts`) with realistic development data
 
 ---
 
