@@ -9,6 +9,8 @@
     "dev:booking": "pnpm --filter @seatsync/booking-service dev",
     "dev:inventory": "pnpm --filter @seatsync/inventory-service dev",
     "build": "pnpm -r --sort build",
+    "build:backend": "pnpm --filter @seatsync/shared --filter @seatsync/proto --filter @seatsync/database --filter @seatsync/inventory-service --filter @seatsync/booking-service --filter @seatsync/api-gateway run build",
+    "start:backend": "node scripts/start-backend.js",
     "lint": "pnpm -r lint",
     "test": "pnpm -r --if-present test"
   },

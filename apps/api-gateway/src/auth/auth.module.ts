@@ -11,12 +11,18 @@ import { RolesGuard } from './guards/roles.guard';
   imports: [
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
-      useFactory: () => ({
-        secret: process.env.JWT_SECRET || 'seatsync-jwt-secret-phase-3',
-        signOptions: {
-          expiresIn: (process.env.JWT_EXPIRES_IN || '24h') as any,
-        },
-      }),
+      useFactory: () => {
+        const secret = process.env.JWT_SECRET;
+        if (!secret && process.env.NODE_ENV === 'production') {
+          throw new Error('FATAL: JWT_SECRET environment variable is required in production.');
+        }
+        return {
+          secret: secret || 'seatsync-jwt-secret-phase-3',
+          signOptions: {
+            expiresIn: (process.env.JWT_EXPIRES_IN || '24h') as any,
+          },
+        };
+      },
     }),
   ],
   controllers: [AuthController],

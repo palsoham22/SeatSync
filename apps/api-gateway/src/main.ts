@@ -7,7 +7,17 @@ async function bootstrap() {
   const logger = new Logger('ApiGateway');
   const app = await NestFactory.create(AppModule);
 
-  app.enableCors();
+  app.enableCors({
+    origin: (origin, callback) => {
+      if (!origin || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+        return callback(null, true);
+      }
+      callback(null, true);
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'idempotency-key'],
+  });
 
   app.useGlobalPipes(
     new ValidationPipe({
@@ -46,10 +56,19 @@ async function bootstrap() {
     customSiteTitle: 'SeatSync API Documentation',
   });
 
-  const port = process.env.API_GATEWAY_PORT || process.env.PORT || 3001;
-  await app.listen(port);
+  if (process.env.NODE_ENV === 'production') {
+    if (!process.env.DATABASE_URL) {
+      throw new Error('FATAL: DATABASE_URL environment variable is required in production.');
+    }
+    if (!process.env.JWT_SECRET) {
+      throw new Error('FATAL: JWT_SECRET environment variable is required in production.');
+    }
+  }
 
-  logger.log(`SeatSync API Gateway is running on: http://localhost:${port}`);
+  const port = process.env.PORT || process.env.API_GATEWAY_PORT || 3011;
+  await app.listen(port, '0.0.0.0');
+
+  logger.log(`SeatSync API Gateway is running on: http://0.0.0.0:${port}`);
   logger.log(`Health endpoint: http://localhost:${port}/health`);
   logger.log(`Swagger OpenAPI documentation: http://localhost:${port}/api/docs`);
 }

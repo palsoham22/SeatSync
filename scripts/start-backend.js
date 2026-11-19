@@ -1,0 +1,253 @@
+/**
+ * SeatSync Multi-Service Production Orchestrator for Render
+ *
+ * Runs Inventory Service, Booking Service, and API Gateway
+ * inside a single Render Free Web Service container.
+ *
+ * Sequence:
+ * 1. Launch Inventory Service (:3003 HTTP, :50053 gRPC)
+ * 2. Wait for Inventory Service HTTP & gRPC ports to become ready
+ * 3. Launch Booking Service (:3002 HTTP -> connects to Inventory gRPC)
+ * 4. Wait for Booking Service HTTP port to become ready
+ * 5. Launch API Gateway (binds to Render's public $PORT, routing to :3002 & :3003)
+ */
+
+const { spawn } = require('child_process');
+const path = require('path');
+const net = require('net');
+
+// Configuration with defaults for internal communication
+const BOOKING_SERVICE_PORT = process.env.BOOKING_SERVICE_PORT || '3002';
+const INVENTORY_SERVICE_PORT = process.env.INVENTORY_SERVICE_PORT || '3003';
+const INVENTORY_GRPC_PORT = process.env.INVENTORY_GRPC_PORT || '50053';
+
+const BOOKING_SERVICE_URL = process.env.BOOKING_SERVICE_URL || `http://127.0.0.1:${BOOKING_SERVICE_PORT}`;
+const INVENTORY_SERVICE_URL = process.env.INVENTORY_SERVICE_URL || `http://127.0.0.1:${INVENTORY_SERVICE_PORT}`;
+const INVENTORY_GRPC_URL = process.env.INVENTORY_GRPC_URL || `127.0.0.1:${INVENTORY_GRPC_PORT}`;
+
+// Render injects PORT for the public web endpoint
+const PUBLIC_PORT = process.env.PORT || process.env.API_GATEWAY_PORT || '3011';
+
+const children = [];
+let isShuttingDown = false;
+
+function log(message) {
+  const ts = new Date().toISOString();
+  console.log(`[orchestrator ${ts}] ${message}`);
+}
+
+function logError(message) {
+  const ts = new Date().toISOString();
+  console.error(`[orchestrator ${ts}] ERROR: ${message}`);
+}
+
+/**
+ * Checks whether a TCP port is open and accepting connections
+ */
+function checkPort(port, host = '127.0.0.1') {
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    socket.setTimeout(1000);
+
+    socket.once('connect', () => {
+      socket.destroy();
+      resolve(true);
+    });
+
+    socket.once('timeout', () => {
+      socket.destroy();
+      resolve(false);
+    });
+
+    socket.once('error', () => {
+      socket.destroy();
+      resolve(false);
+    });
+
+    socket.connect(Number(port), host);
+  });
+}
+
+/**
+ * Polls until a port is ready or timeout is reached
+ */
+async function waitForPort(port, serviceName, timeoutMs = 30000) {
+  const start = Date.now();
+  log(`Waiting for ${serviceName} on 127.0.0.1:${port}...`);
+
+  while (Date.now() - start < timeoutMs) {
+    if (isShuttingDown) return;
+    const isReady = await checkPort(port);
+    if (isReady) {
+      log(`✓ ${serviceName} on 127.0.0.1:${port} is ready`);
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+
+  throw new Error(`Timeout after ${timeoutMs}ms waiting for ${serviceName} on port ${port}`);
+}
+
+/**
+ * Spawns a child process and pipes formatted logs
+ */
+function spawnService(name, scriptPath, customEnv = {}) {
+  const env = {
+    ...process.env,
+    ...customEnv,
+  };
+
+  log(`Spawning ${name} (${scriptPath})...`);
+  const child = spawn(process.execPath, [scriptPath], {
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  child.serviceName = name;
+  children.push(child);
+
+  child.stdout.on('data', (data) => {
+    const lines = data.toString().trim().split('\n');
+    lines.forEach((line) => {
+      if (line.trim()) {
+        console.log(`[${name}] ${line}`);
+      }
+    });
+  });
+
+  child.stderr.on('data', (data) => {
+    const lines = data.toString().trim().split('\n');
+    lines.forEach((line) => {
+      if (line.trim()) {
+        console.error(`[${name}] ${line}`);
+      }
+    });
+  });
+
+  child.on('error', (err) => {
+    logError(`${name} failed to spawn: ${err.message}`);
+    triggerShutdown(1);
+  });
+
+  child.on('exit', (code, signal) => {
+    if (!isShuttingDown) {
+      logError(`${name} exited unexpectedly with code ${code ?? signal}`);
+      triggerShutdown(1);
+    } else {
+      log(`${name} stopped (code: ${code ?? signal})`);
+    }
+  });
+
+  return child;
+}
+
+/**
+ * Graceful termination of all spawned processes
+ */
+function triggerShutdown(exitCode = 0) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  log(`Shutting down all backend services...`);
+
+  const killPromises = children.map((child) => {
+    return new Promise((resolve) => {
+      if (!child || child.killed || child.exitCode !== null) {
+        return resolve();
+      }
+
+      const timeout = setTimeout(() => {
+        try {
+          child.kill('SIGKILL');
+        } catch {}
+        resolve();
+      }, 5000);
+
+      child.once('exit', () => {
+        clearTimeout(timeout);
+        resolve();
+      });
+
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        resolve();
+      }
+    });
+  });
+
+  Promise.all(killPromises).then(() => {
+    log('All backend services terminated.');
+    process.exit(exitCode);
+  });
+}
+
+// Trap termination signals
+process.on('SIGTERM', () => {
+  log('Received SIGTERM signal.');
+  triggerShutdown(0);
+});
+
+process.on('SIGINT', () => {
+  log('Received SIGINT signal.');
+  triggerShutdown(0);
+});
+
+process.on('uncaughtException', (err) => {
+  logError(`Uncaught exception in orchestrator: ${err.message}`);
+  triggerShutdown(1);
+});
+
+async function main() {
+  log(`Starting SeatSync multi-service backend orchestrator...`);
+  log(`Target Public Port: ${PUBLIC_PORT}`);
+  log(`Internal Booking Port: ${BOOKING_SERVICE_PORT}`);
+  log(`Internal Inventory Port: ${INVENTORY_SERVICE_PORT}`);
+  log(`Internal Inventory gRPC: ${INVENTORY_GRPC_PORT}`);
+
+  const inventoryDist = path.resolve(__dirname, '../apps/inventory-service/dist/main.js');
+  const bookingDist = path.resolve(__dirname, '../apps/booking-service/dist/main.js');
+  const gatewayDist = path.resolve(__dirname, '../apps/api-gateway/dist/main.js');
+
+  try {
+    // 1. Start Inventory Service
+    spawnService('inventory-service', inventoryDist, {
+      INVENTORY_SERVICE_PORT,
+      INVENTORY_GRPC_PORT,
+      PORT: INVENTORY_SERVICE_PORT,
+    });
+
+    // 2. Wait for Inventory HTTP & gRPC ports
+    await waitForPort(INVENTORY_SERVICE_PORT, 'Inventory HTTP');
+    await waitForPort(INVENTORY_GRPC_PORT, 'Inventory gRPC');
+
+    // 3. Start Booking Service
+    spawnService('booking-service', bookingDist, {
+      BOOKING_SERVICE_PORT,
+      PORT: BOOKING_SERVICE_PORT,
+      INVENTORY_SERVICE_URL,
+      INVENTORY_GRPC_URL,
+      INVENTORY_GRPC_PORT,
+    });
+
+    // 4. Wait for Booking Service HTTP port
+    await waitForPort(BOOKING_SERVICE_PORT, 'Booking Service HTTP');
+
+    // 5. Start API Gateway (listens on public Render $PORT)
+    spawnService('api-gateway', gatewayDist, {
+      PORT: PUBLIC_PORT,
+      BOOKING_SERVICE_URL,
+      INVENTORY_SERVICE_URL,
+    });
+
+    log(`==================================================================`);
+    log(`✓ SeatSync Backend stack successfully initialized on Render!`);
+    log(`✓ Public Gateway is active on port ${PUBLIC_PORT}`);
+    log(`✓ Health endpoint: http://0.0.0.0:${PUBLIC_PORT}/health`);
+    log(`==================================================================`);
+  } catch (err) {
+    logError(`Startup failed: ${err.message}`);
+    triggerShutdown(1);
+  }
+}
+
+main();

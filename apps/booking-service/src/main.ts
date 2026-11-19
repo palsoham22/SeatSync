@@ -14,9 +14,13 @@ async function bootstrap() {
     }),
   );
 
-  const port = process.env.BOOKING_SERVICE_PORT || process.env.PORT || 3002;
-  await app.listen(port);
-  logger.log(`SeatSync Booking Service is running on: http://localhost:${port}`);
+  if (process.env.NODE_ENV === 'production' && !process.env.DATABASE_URL) {
+    throw new Error('FATAL: DATABASE_URL environment variable is required in production.');
+  }
+
+  const port = process.env.BOOKING_SERVICE_PORT || 3002;
+  await app.listen(port, '0.0.0.0');
+  logger.log(`SeatSync Booking Service is running on: http://0.0.0.0:${port}`);
   logger.log(`Health endpoint: http://localhost:${port}/health`);
 }
 bootstrap();
