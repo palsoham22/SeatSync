@@ -1,149 +1,266 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { apiClient, Movie } from '@/lib/api-client';
+import { MovieCard } from '@/components/movies/movie-card';
+import { formatDuration } from '@/lib/utils';
+import { StatusBadge } from '@/components/ui/badge';
 
 export default function HomePage() {
-  const services = [
-    {
-      name: 'Web Frontend',
-      port: 3000,
-      path: '/',
-      role: 'Next.js 15 App Router with Tailwind CSS',
-      status: 'Online',
-      badge: 'Client',
-      badgeColor: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
-    },
-    {
-      name: 'API Gateway',
-      port: 3001,
-      path: '/health',
-      role: 'NestJS REST API Gateway & Routing',
-      status: 'Port 3001',
-      badge: 'Gateway',
-      badgeColor: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
-    },
-    {
-      name: 'Booking Service',
-      port: 3002,
-      path: '/health',
-      role: 'NestJS Booking Lifecycle & State Machine',
-      status: 'Port 3002',
-      badge: 'Microservice',
-      badgeColor: 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20',
-    },
-    {
-      name: 'Inventory Service',
-      port: 3003,
-      path: '/health',
-      role: 'NestJS Seat Inventory & Concurrency Control',
-      status: 'Port 3003',
-      badge: 'Microservice',
-      badgeColor: 'bg-violet-500/10 text-violet-400 border-violet-500/20',
-    },
-  ];
+  const [featuredMovie, setFeaturedMovie] = useState<Movie | null>(null);
+  const [nowShowing, setNowShowing] = useState<Movie[]>([]);
+  const [upcoming, setUpcoming] = useState<Movie[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    async function loadCatalog() {
+      try {
+        setLoading(true);
+        const [showingRes, upcomingRes] = await Promise.all([
+          apiClient.movies.list({ status: 'NOW_SHOWING', limit: 6 }).catch(() => ({ items: [] })),
+          apiClient.movies.list({ status: 'UPCOMING', limit: 4 }).catch(() => ({ items: [] })),
+        ]);
+
+        const showingItems = showingRes?.items || [];
+        const upcomingItems = upcomingRes?.items || [];
+
+        setNowShowing(showingItems);
+        setUpcoming(upcomingItems);
+
+        if (showingItems.length > 0) {
+          setFeaturedMovie(showingItems[0]);
+        } else if (upcomingItems.length > 0) {
+          setFeaturedMovie(upcomingItems[0]);
+        }
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Unable to connect to Catalog API');
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    loadCatalog();
+  }, []);
 
   return (
-    <main className="min-h-screen bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 p-6 md:p-12 lg:p-16">
-      <div className="max-w-5xl mx-auto space-y-12">
-        {/* Header Section */}
-        <header className="space-y-4 border-b border-slate-800 pb-8">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-              <span className="w-2 h-2 rounded-full bg-indigo-400 animate-pulse"></span>
-              Phase 3: Auth &amp; Catalog APIs Active
-            </div>
-            <div className="flex items-center gap-3 text-xs">
-              <Link
-                href="/login"
-                className="px-3.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800 transition-colors"
-              >
-                Sign In
-              </Link>
-              <Link
-                href="/register"
-                className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition-colors"
-              >
-                Register
-              </Link>
-              <a
-                href="http://localhost:3001/api/docs"
-                target="_blank"
-                rel="noreferrer"
-                className="px-3.5 py-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-indigo-300 hover:bg-indigo-500/20 transition-colors"
-              >
-                Swagger API Docs ↗
-              </a>
-            </div>
-          </div>
-          <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight text-white">
-            Seat<span className="text-indigo-400">Sync</span>
-          </h1>
-          <p className="text-lg text-slate-400 max-w-2xl leading-relaxed">
-            High-Concurrency Movie Ticket Booking Platform engineered with NestJS, Next.js, and TypeScript.
-            Designed to tackle race conditions, temporary seat holds, and idempotent transactions.
-          </p>
-        </header>
+    <div className="space-y-16 pb-16">
+      {/* Hero Banner Section */}
+      <section className="relative overflow-hidden bg-gradient-to-b from-slate-900 via-slate-950 to-slate-950 border-b border-slate-800/80">
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-indigo-900/25 via-transparent to-transparent pointer-events-none" />
 
-        {/* Services Grid */}
-        <section className="space-y-4">
-          <h2 className="text-xl font-semibold text-slate-200">System Applications & Ports</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {services.map((svc) => (
-              <div
-                key={svc.name}
-                className="rounded-xl border border-slate-800 bg-slate-900/50 p-6 backdrop-blur-sm transition-all hover:border-slate-700 hover:bg-slate-900/80"
-              >
-                <div className="flex items-start justify-between">
-                  <div>
-                    <h3 className="text-lg font-semibold text-white">{svc.name}</h3>
-                    <p className="text-sm text-slate-400 mt-1">{svc.role}</p>
-                  </div>
-                  <span className={`text-xs px-2.5 py-1 rounded-full border font-medium ${svc.badgeColor}`}>
-                    {svc.badge}
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 md:py-24">
+          {loading ? (
+            <div className="animate-pulse space-y-6 max-w-2xl">
+              <div className="h-6 w-36 bg-slate-800 rounded-full" />
+              <div className="h-12 w-3/4 bg-slate-800 rounded-2xl" />
+              <div className="h-20 w-full bg-slate-800 rounded-xl" />
+              <div className="h-10 w-44 bg-slate-800 rounded-xl" />
+            </div>
+          ) : featuredMovie ? (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
+              <div className="lg:col-span-7 space-y-6">
+                <div className="flex flex-wrap items-center gap-3">
+                  <StatusBadge status={featuredMovie.status} />
+                  <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 uppercase tracking-wider">
+                    {featuredMovie.genre}
+                  </span>
+                  <span className="text-xs text-slate-400">
+                    {featuredMovie.language} • {formatDuration(featuredMovie.duration)}
                   </span>
                 </div>
-                <div className="mt-6 flex items-center justify-between text-xs font-mono text-slate-400 border-t border-slate-800/80 pt-4">
-                  <span>Port: <strong className="text-slate-200">{svc.port}</strong></span>
-                  <a
-                    href={`http://localhost:${svc.port}${svc.path}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-indigo-400 hover:text-indigo-300 underline underline-offset-4"
+
+                <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold text-white tracking-tight leading-[1.1]">
+                  {featuredMovie.title}
+                </h1>
+
+                <p className="text-base sm:text-lg text-slate-300 max-w-2xl leading-relaxed">
+                  {featuredMovie.description}
+                </p>
+
+                <div className="flex flex-wrap items-center gap-4 pt-2">
+                  <Link
+                    href={`/movies/${featuredMovie.id}`}
+                    className="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm shadow-xl shadow-indigo-600/30 transition-all hover:scale-105 flex items-center gap-2"
                   >
-                    http://localhost:{svc.port}{svc.path}
-                  </a>
+                    <span>Book Tickets</span>
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" />
+                    </svg>
+                  </Link>
+                  <Link
+                    href="/movies"
+                    className="px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 font-medium text-sm border border-slate-700 transition-colors"
+                  >
+                    Explore All Movies
+                  </Link>
                 </div>
               </div>
+
+              {/* Poster Card Artwork */}
+              <div className="lg:col-span-5 flex justify-center lg:justify-end">
+                <div className="relative w-full max-w-sm rounded-3xl overflow-hidden border border-slate-800 bg-slate-900 shadow-2xl group">
+                  <div className="aspect-[3/4] bg-gradient-to-tr from-slate-950 via-indigo-950 to-slate-900 flex items-center justify-center p-8 text-center">
+                    {featuredMovie.posterUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={featuredMovie.posterUrl}
+                        alt={featuredMovie.title}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                      />
+                    ) : (
+                      <div className="space-y-4">
+                        <div className="w-20 h-20 rounded-3xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-400 flex items-center justify-center mx-auto shadow-inner">
+                          <svg className="w-10 h-10" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M7 4v16M17 4v16M3 8h4m10 0h4M3 12h18M3 16h4m10 0h4M4 20h16a1 1 0 001-1V5a1 1 0 00-1-1H4a1 1 0 00-1 1v14a1 1 0 001 1z" />
+                          </svg>
+                        </div>
+                        <h3 className="text-xl font-bold text-white">{featuredMovie.title}</h3>
+                        <p className="text-xs text-slate-400">{featuredMovie.genre} in {featuredMovie.language}</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="text-center py-12 space-y-4">
+              <h1 className="text-4xl font-extrabold text-white">Experience High-Concurrency Cinema Booking</h1>
+              <p className="text-slate-400 max-w-xl mx-auto">
+                Explore available movies, select your auditorium seats in real time, and experience atomic seat holding.
+              </p>
+              <Link
+                href="/movies"
+                className="inline-block px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm"
+              >
+                Browse Movies
+              </Link>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Now Showing Section */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+        <div className="flex items-end justify-between border-b border-slate-800 pb-4">
+          <div>
+            <span className="text-xs font-mono font-bold uppercase tracking-wider text-indigo-400">
+              In Theatres Now
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+              Now Showing
+            </h2>
+          </div>
+          <Link
+            href="/movies?status=NOW_SHOWING"
+            className="text-xs font-semibold text-indigo-400 hover:text-indigo-300 flex items-center gap-1 group"
+          >
+            <span>View All</span>
+            <span className="group-hover:translate-x-1 transition-transform">→</span>
+          </Link>
+        </div>
+
+        {loading ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-80 rounded-2xl bg-slate-900/60 border border-slate-800 animate-pulse" />
+            ))}
+          </div>
+        ) : error ? (
+          <div className="p-6 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm">
+            {error}
+          </div>
+        ) : nowShowing.length === 0 ? (
+          <div className="text-center py-12 text-slate-500 text-sm">
+            No movies currently marked as Now Showing.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            {nowShowing.map((movie) => (
+              <MovieCard key={movie.id} movie={movie} />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Upcoming Releases Section */}
+      {upcoming.length > 0 && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+          <div className="flex items-end justify-between border-b border-slate-800 pb-4">
+            <div>
+              <span className="text-xs font-mono font-bold uppercase tracking-wider text-cyan-400">
+                Coming Soon
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+                Upcoming Releases
+              </h2>
+            </div>
+            <Link
+              href="/movies?status=UPCOMING"
+              className="text-xs font-semibold text-cyan-400 hover:text-cyan-300 flex items-center gap-1 group"
+            >
+              <span>View All</span>
+              <span className="group-hover:translate-x-1 transition-transform">→</span>
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            {upcoming.map((movie) => (
+              <MovieCard key={movie.id} movie={movie} />
             ))}
           </div>
         </section>
+      )}
 
-        {/* Architecture & Roadmap Section */}
-        <section className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4">
-          <div className="rounded-xl border border-slate-800 bg-slate-900/30 p-6 space-y-2">
-            <h3 className="text-sm font-semibold text-slate-300 uppercase tracking-wider">Independent Domains</h3>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Booking Service and Inventory Service maintain separate table boundaries, decoupled microservice logic, and independent life cycles.
+      {/* Technical Architecture Highlights */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="rounded-3xl border border-slate-800 bg-gradient-to-br from-slate-900/80 via-slate-950 to-slate-900/60 p-8 md:p-12 space-y-8">
+          <div className="text-center max-w-2xl mx-auto space-y-2">
+            <span className="text-xs font-mono font-bold uppercase tracking-wider text-indigo-400">
+              System Engineering &amp; High Concurrency
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+              Engineered For Zero Double-Bookings
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+              SeatSync combines row-level locking, atomic multi-seat operations, 5-minute hold leases, and CQRS payment simulation.
             </p>
           </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-900/30 p-6 space-y-2">
-            <h3 className="text-sm font-semibold text-slate-300 uppercase tracking-wider">Concurrency Control</h3>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Engineered for atomic seat holds, lock timeouts, and zero double-booking under extreme traffic spikes.
-            </p>
-          </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-900/30 p-6 space-y-2">
-            <h3 className="text-sm font-semibold text-slate-300 uppercase tracking-wider">Modern Monorepo</h3>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Managed with pnpm workspaces for fast, efficient dependency caching, code sharing, and unified task execution.
-            </p>
-          </div>
-        </section>
 
-        {/* Footer */}
-        <footer className="text-xs text-slate-500 border-t border-slate-800 pt-6 flex flex-col sm:flex-row justify-between items-center gap-2">
-          <span>SeatSync Architecture Foundation • Node.js 24 LTS</span>
-          <span>Phase 1 Verification Complete</span>
-        </footer>
-      </div>
-    </main>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4">
+            <div className="p-6 rounded-2xl bg-slate-950/60 border border-slate-800/80 space-y-3">
+              <div className="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 flex items-center justify-center font-bold">
+                🔒
+              </div>
+              <h3 className="text-base font-bold text-white">Atomic Seat Holds</h3>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Multi-seat selection uses MySQL pessimistic row locking (<code className="text-indigo-300">FOR UPDATE</code>) or optimistic version checks to guarantee no two users hold the same seat.
+              </p>
+            </div>
+
+            <div className="p-6 rounded-2xl bg-slate-950/60 border border-slate-800/80 space-y-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20 flex items-center justify-center font-bold">
+                ⏱️
+              </div>
+              <h3 className="text-base font-bold text-white">5-Minute Expiration</h3>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Holds are automatically reclaimed by the background worker if payment is not finalized, preventing seat hoarding and phantom inventory.
+              </p>
+            </div>
+
+            <div className="p-6 rounded-2xl bg-slate-950/60 border border-slate-800/80 space-y-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center justify-center font-bold">
+                💳
+              </div>
+              <h3 className="text-base font-bold text-white">Idempotent Payments</h3>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Client headers (<code className="text-indigo-300">Idempotency-Key</code>) safeguard network retries from double-charging and duplicate tickets.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
   );
 }
