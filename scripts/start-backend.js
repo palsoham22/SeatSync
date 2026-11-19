@@ -178,7 +178,9 @@ function triggerShutdown(exitCode = 0) {
 
   Promise.all(killPromises).then(() => {
     log('All backend services terminated.');
-    process.exit(exitCode);
+    setTimeout(() => {
+      process.exit(exitCode);
+    }, 500);
   });
 }
 
@@ -199,6 +201,101 @@ process.on('uncaughtException', (err) => {
 });
 
 /**
+ * Runs a CLI command with real-time log streaming, explicit timeout, and Promise handling.
+ */
+function runCommand(command, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    const cwdDesc = options.cwd ? ` in ${options.cwd}` : '';
+    log(`Executing: ${command} ${args.join(' ')}${cwdDesc}`);
+
+    const timeoutMs = options.timeout || 120000;
+    let stdoutData = '';
+    let stderrData = '';
+    let isSettled = false;
+    let killTimer = null;
+
+    // Filter out timeout from spawn options since we manage the timer explicitly
+    const { timeout: _, ...spawnOptions } = options;
+
+    const child = spawn(command, args, {
+      ...spawnOptions,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    const timer = setTimeout(() => {
+      if (isSettled) return;
+      isSettled = true;
+      logError(`${command} timed out after ${timeoutMs}ms. Terminating child process...`);
+
+      // Attempt graceful termination first
+      try {
+        child.kill('SIGTERM');
+      } catch {}
+
+      // Force kill after 3 seconds if process did not exit
+      killTimer = setTimeout(() => {
+        try {
+          child.kill('SIGKILL');
+        } catch {}
+      }, 3000);
+
+      const err = new Error(`${command} timed out after ${timeoutMs}ms`);
+      err.code = 'ETIMEDOUT';
+      err.stdout = stdoutData;
+      err.stderr = stderrData;
+      reject(err);
+    }, timeoutMs);
+
+    function cleanup() {
+      clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+    }
+
+    child.stdout.on('data', (data) => {
+      const text = data.toString();
+      stdoutData += text;
+      text.trim().split('\n').forEach((line) => {
+        if (line.trim()) log(`[prisma] ${line}`);
+      });
+    });
+
+    child.stderr.on('data', (data) => {
+      const text = data.toString();
+      stderrData += text;
+      text.trim().split('\n').forEach((line) => {
+        if (line.trim()) logError(`[prisma] ${line}`);
+      });
+    });
+
+    child.on('error', (err) => {
+      cleanup();
+      if (isSettled) return;
+      isSettled = true;
+      logError(`Failed to spawn ${command}: ${err.message}`);
+      reject(err);
+    });
+
+    child.on('close', (code, signal) => {
+      cleanup();
+      if (isSettled) return;
+      isSettled = true;
+
+      if (code === 0) {
+        resolve({ stdout: stdoutData, stderr: stderrData });
+      } else {
+        const exitDesc = signal ? `with signal ${signal}` : `with code ${code}`;
+        const err = new Error(`${command} exited ${exitDesc}`);
+        err.code = code;
+        err.signal = signal;
+        err.stdout = stdoutData;
+        err.stderr = stderrData;
+        reject(err);
+      }
+    });
+  });
+}
+
+/**
  * Verifies and applies database migrations, and initializes the catalog
  * with seed data if the database is newly provisioned (0 movies).
  */
@@ -211,8 +308,12 @@ async function ensureDatabaseReady() {
   log('==================================================================');
   log('Checking database readiness and applying migrations...');
 
-  const schemaPath = path.resolve(__dirname, '../packages/database/prisma/schema.prisma');
-  const prismaLocalCli = path.resolve(__dirname, '../packages/database/node_modules/prisma/build/index.js');
+  // Ensure Prisma does not hang on advisory locks on TiDB/distributed databases
+  process.env.PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK = 'true';
+
+  const dbDir = path.resolve(__dirname, '../packages/database');
+  const schemaPath = path.resolve(dbDir, 'prisma/schema.prisma');
+  const prismaLocalCli = path.resolve(dbDir, 'node_modules/prisma/build/index.js');
   const prismaRootCli = path.resolve(__dirname, '../node_modules/prisma/build/index.js');
 
   let prismaBin = null;
@@ -222,30 +323,44 @@ async function ensureDatabaseReady() {
     prismaBin = prismaRootCli;
   }
 
-  // 1. Run migrations
-  try {
-    const migrateCmd = prismaBin
-      ? `node "${prismaBin}" migrate deploy --schema="${schemaPath}"`
-      : `npx prisma migrate deploy --schema="${schemaPath}"`;
+  // Run Prisma migrate deploy with real-time log streaming
+  const cliArgs = prismaBin
+    ? [prismaBin, 'migrate', 'deploy', `--schema=${schemaPath}`]
+    : ['prisma', 'migrate', 'deploy', `--schema=${schemaPath}`];
+  const executable = prismaBin ? process.execPath : 'npx';
 
-    log(`Executing: ${migrateCmd}`);
-    const output = execSync(migrateCmd, {
+  try {
+    await runCommand(executable, cliArgs, {
+      cwd: dbDir,
       env: process.env,
-      encoding: 'utf8',
-      stdio: 'pipe',
-      timeout: 60000,
+      timeout: 120000,
     });
-    log(`Prisma migrations deployed successfully:\n${output.trim()}`);
-  } catch (err) {
-    logError(`Database migration deployment failed: ${err.message}`);
-    if (err.stdout) logError(`Stdout: ${err.stdout}`);
-    if (err.stderr) logError(`Stderr: ${err.stderr}`);
-    throw err;
+    log('✓ Prisma migrations deployed successfully.');
+  } catch (migrateErr) {
+    logError(`Database migration deployment failed: ${migrateErr.message}`);
+
+    const errText = `${migrateErr.stdout || ''} ${migrateErr.stderr || ''}`;
+    if (errText.includes('P3009') || errText.includes('failed migrations')) {
+      const match = errText.match(/The migration `([^`]+)` failed/);
+      const failedName = match && match[1] ? match[1] : 'unknown';
+      logError(
+        `CRITICAL: Detected failed migration "${failedName}" recorded in _prisma_migrations (P3009). ` +
+        `Automatic rollback resolution is disabled. Please inspect database state and resolve manually with ` +
+        `"prisma migrate resolve". Startup stopped.`
+      );
+    } else if (errText.includes('P1003') || errText.includes('does not exist')) {
+      logError(
+        `CRITICAL: Target database does not exist on server (P1003). ` +
+        `The production database must be provisioned explicitly in TiDB Cloud. Startup stopped.`
+      );
+    }
+
+    throw migrateErr;
   }
 
-  // 2. Check if movie catalog is empty, and seed if needed
+  // Check if movie catalog is empty, and seed if needed
   try {
-    const dbPkg = require(path.resolve(__dirname, '../packages/database/dist/index.js'));
+    const dbPkg = require(path.resolve(dbDir, 'dist/index.js'));
     const prisma = new dbPkg.PrismaClient();
     await prisma.$connect();
     const movieCount = await prisma.movie.count();
@@ -255,14 +370,9 @@ async function ensureDatabaseReady() {
       if (typeof dbPkg.runSeed === 'function') {
         await dbPkg.runSeed(prisma);
       } else {
-        const seedScript = path.resolve(__dirname, '../packages/database/dist/seed.js');
+        const seedScript = path.resolve(dbDir, 'dist/seed.js');
         if (fs.existsSync(seedScript)) {
-          execSync(`node "${seedScript}"`, {
-            env: process.env,
-            encoding: 'utf8',
-            stdio: 'pipe',
-            timeout: 60000,
-          });
+          await runCommand(process.execPath, [seedScript], { cwd: dbDir, env: process.env });
         }
       }
       log('✓ Database catalog seeded successfully!');
@@ -273,8 +383,6 @@ async function ensureDatabaseReady() {
     await prisma.$disconnect();
   } catch (seedErr) {
     logError(`Database seed check/execution failed: ${seedErr.message}`);
-    if (seedErr.stdout) logError(`Stdout: ${seedErr.stdout}`);
-    if (seedErr.stderr) logError(`Stderr: ${seedErr.stderr}`);
     throw seedErr;
   }
 
