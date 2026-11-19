@@ -11,6 +11,8 @@
     "build": "pnpm -r --sort build",
     "build:backend": "pnpm --filter @seatsync/shared --filter @seatsync/proto --filter @seatsync/database --filter @seatsync/inventory-service --filter @seatsync/booking-service --filter @seatsync/api-gateway run build",
     "start:backend": "node scripts/start-backend.js",
+    "db:deploy": "pnpm --filter @seatsync/database prisma:deploy",
+    "db:seed": "pnpm --filter @seatsync/database prisma:seed",
     "lint": "pnpm -r lint",
     "test": "pnpm -r --if-present test"
   },

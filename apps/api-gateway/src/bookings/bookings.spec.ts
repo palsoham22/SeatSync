@@ -6,7 +6,10 @@ describe('API Gateway BookingsService Unit Tests', () => {
   let prisma: any;
   let service: BookingsService;
 
+  const originalProxyEnv = process.env.DISABLE_BOOKING_PROXY;
+
   beforeEach(() => {
+    process.env.DISABLE_BOOKING_PROXY = 'true';
     prisma = {
       seatHold: { findUnique: jest.fn(), update: jest.fn() },
       booking: { create: jest.fn(), findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
@@ -14,6 +17,14 @@ describe('API Gateway BookingsService Unit Tests', () => {
       $transaction: jest.fn((cb: any) => cb(prisma)),
     };
     service = new BookingsService(prisma);
+  });
+
+  afterEach(() => {
+    if (originalProxyEnv !== undefined) {
+      process.env.DISABLE_BOOKING_PROXY = originalProxyEnv;
+    } else {
+      delete process.env.DISABLE_BOOKING_PROXY;
+    }
   });
 
   it('should fetch bookings for current user via direct fallback', async () => {

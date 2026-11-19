@@ -18,7 +18,10 @@ describe('API Gateway HoldsService Unit Tests', () => {
     { id: 'seat-1', screenId: 'sc-1', row: 'A', seatNumber: '1', seatType: SeatType.REGULAR },
   ];
 
+  const originalProxyEnv = process.env.DISABLE_INVENTORY_PROXY;
+
   beforeEach(() => {
+    process.env.DISABLE_INVENTORY_PROXY = 'true';
     prisma = {
       show: { findUnique: jest.fn() },
       seat: { findMany: jest.fn() },
@@ -29,6 +32,14 @@ describe('API Gateway HoldsService Unit Tests', () => {
       $executeRaw: jest.fn(),
     };
     service = new HoldsService(prisma);
+  });
+
+  afterEach(() => {
+    if (originalProxyEnv !== undefined) {
+      process.env.DISABLE_INVENTORY_PROXY = originalProxyEnv;
+    } else {
+      delete process.env.DISABLE_INVENTORY_PROXY;
+    }
   });
 
   it('should successfully create hold via direct fallback when proxy is disabled', async () => {

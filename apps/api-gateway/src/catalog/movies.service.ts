@@ -1,9 +1,11 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { PrismaService, Prisma, ShowStatus } from '@seatsync/database';
 import { QueryMoviesDto } from './dto/query-movies.dto';
 
 @Injectable()
 export class MoviesService {
+  private readonly logger = new Logger(MoviesService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async findAll(query: QueryMoviesDto) {
@@ -25,40 +27,54 @@ export class MoviesService {
       where.title = { contains: query.search };
     }
 
-    const [items, total] = await Promise.all([
-      this.prisma.movie.findMany({
-        where,
-        skip,
-        take: limit,
-        orderBy: { releaseDate: 'desc' },
-      }),
-      this.prisma.movie.count({ where }),
-    ]);
+    try {
+      const [items, total] = await Promise.all([
+        this.prisma.movie.findMany({
+          where,
+          skip,
+          take: limit,
+          orderBy: { releaseDate: 'desc' },
+        }),
+        this.prisma.movie.count({ where }),
+      ]);
 
-    return {
-      items,
-      total,
-      page,
-      limit,
-      totalPages: Math.ceil(total / limit),
-    };
+      return {
+        items,
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      };
+    } catch (error: any) {
+      this.logger.error(
+        `Failed to retrieve movies from database (query: ${JSON.stringify(query)}): ${error?.message}`,
+        error?.stack,
+      );
+      throw error;
+    }
   }
 
   async findById(id: string) {
-    const movie = await this.prisma.movie.findUnique({
-      where: { id },
-      include: {
-        _count: {
-          select: { shows: true },
+    try {
+      const movie = await this.prisma.movie.findUnique({
+        where: { id },
+        include: {
+          _count: {
+            select: { shows: true },
+          },
         },
-      },
-    });
+      });
 
-    if (!movie) {
-      throw new NotFoundException(`Movie with ID "${id}" not found.`);
+      if (!movie) {
+        throw new NotFoundException(`Movie with ID "${id}" not found.`);
+      }
+
+      return movie;
+    } catch (error: any) {
+      if (error instanceof NotFoundException) throw error;
+      this.logger.error(`Failed to find movie "${id}": ${error?.message}`, error?.stack);
+      throw error;
     }
-
-    return movie;
   }
 
   async findShowsForMovie(movieId: string, city?: string, date?: string) {
@@ -94,16 +110,24 @@ export class MoviesService {
       }
     }
 
-    return this.prisma.show.findMany({
-      where,
-      include: {
-        screen: {
-          include: {
-            theatre: true,
+    try {
+      return await this.prisma.show.findMany({
+        where,
+        include: {
+          screen: {
+            include: {
+              theatre: true,
+            },
           },
         },
-      },
-      orderBy: { startTime: 'asc' },
-    });
+        orderBy: { startTime: 'asc' },
+      });
+    } catch (error: any) {
+      this.logger.error(
+        `Failed to find shows for movie "${movieId}": ${error?.message}`,
+        error?.stack,
+      );
+      throw error;
+    }
   }
 }

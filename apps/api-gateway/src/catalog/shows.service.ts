@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Logger } from '@nestjs/common';
 import {
   PrismaService,
   Prisma,
@@ -14,6 +14,8 @@ import {
 
 @Injectable()
 export class ShowsService {
+  private readonly logger = new Logger(ShowsService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async findAll(query: QueryShowsDto) {
@@ -55,67 +57,81 @@ export class ShowsService {
       }
     }
 
-    const [items, total] = await Promise.all([
-      this.prisma.show.findMany({
-        where,
-        skip,
-        take: limit,
-        include: {
-          movie: {
-            select: {
-              id: true,
-              title: true,
-              duration: true,
-              language: true,
-              genre: true,
-              posterUrl: true,
+    try {
+      const [items, total] = await Promise.all([
+        this.prisma.show.findMany({
+          where,
+          skip,
+          take: limit,
+          include: {
+            movie: {
+              select: {
+                id: true,
+                title: true,
+                duration: true,
+                language: true,
+                genre: true,
+                posterUrl: true,
+              },
             },
-          },
-          screen: {
-            include: {
-              theatre: {
-                select: {
-                  id: true,
-                  name: true,
-                  city: true,
-                  address: true,
+            screen: {
+              include: {
+                theatre: {
+                  select: {
+                    id: true,
+                    name: true,
+                    city: true,
+                    address: true,
+                  },
                 },
               },
             },
           },
-        },
-        orderBy: { startTime: 'asc' },
-      }),
-      this.prisma.show.count({ where }),
-    ]);
+          orderBy: { startTime: 'asc' },
+        }),
+        this.prisma.show.count({ where }),
+      ]);
 
-    return {
-      items,
-      total,
-      page,
-      limit,
-      totalPages: Math.ceil(total / limit),
-    };
+      return {
+        items,
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      };
+    } catch (error: any) {
+      this.logger.error(
+        `Failed to retrieve shows from database (query: ${JSON.stringify(query)}): ${error?.message}`,
+        error?.stack,
+      );
+      throw error;
+    }
   }
 
   async findById(id: string) {
-    const show = await this.prisma.show.findUnique({
-      where: { id },
-      include: {
-        movie: true,
-        screen: {
-          include: {
-            theatre: true,
+    try {
+      const show = await this.prisma.show.findUnique({
+        where: { id },
+        include: {
+          movie: true,
+          screen: {
+            include: {
+              theatre: true,
+            },
           },
         },
-      },
-    });
+      });
 
-    if (!show) {
-      throw new NotFoundException(`Show with ID "${id}" not found.`);
+      if (!show) {
+        throw new NotFoundException(`Show with ID "${id}" not found.`);
+      }
+
+      return show;
+    } catch (error: any) {
+      if (error instanceof NotFoundException) throw error;
+      this.logger.error(`Failed to find show "${id}": ${error?.message}`, error?.stack);
+      throw error;
     }
-
-    return show;
   }
 
   async getSeatAvailability(showId: string): Promise<SeatAvailabilityResponseDto> {

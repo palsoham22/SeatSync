@@ -12,9 +12,10 @@
  * 5. Launch API Gateway (binds to Render's public $PORT, routing to :3002 & :3003)
  */
 
-const { spawn } = require('child_process');
+const { spawn, execSync } = require('child_process');
 const path = require('path');
 const net = require('net');
+const fs = require('fs');
 
 // Configuration with defaults for internal communication
 const BOOKING_SERVICE_PORT = process.env.BOOKING_SERVICE_PORT || '3002';
@@ -197,6 +198,89 @@ process.on('uncaughtException', (err) => {
   triggerShutdown(1);
 });
 
+/**
+ * Verifies and applies database migrations, and initializes the catalog
+ * with seed data if the database is newly provisioned (0 movies).
+ */
+async function ensureDatabaseReady() {
+  if (!process.env.DATABASE_URL) {
+    log('DATABASE_URL not set; skipping automated database migration check.');
+    return;
+  }
+
+  log('==================================================================');
+  log('Checking database readiness and applying migrations...');
+
+  const schemaPath = path.resolve(__dirname, '../packages/database/prisma/schema.prisma');
+  const prismaLocalCli = path.resolve(__dirname, '../packages/database/node_modules/prisma/build/index.js');
+  const prismaRootCli = path.resolve(__dirname, '../node_modules/prisma/build/index.js');
+
+  let prismaBin = null;
+  if (fs.existsSync(prismaLocalCli)) {
+    prismaBin = prismaLocalCli;
+  } else if (fs.existsSync(prismaRootCli)) {
+    prismaBin = prismaRootCli;
+  }
+
+  // 1. Run migrations
+  try {
+    const migrateCmd = prismaBin
+      ? `node "${prismaBin}" migrate deploy --schema="${schemaPath}"`
+      : `npx prisma migrate deploy --schema="${schemaPath}"`;
+
+    log(`Executing: ${migrateCmd}`);
+    const output = execSync(migrateCmd, {
+      env: process.env,
+      encoding: 'utf8',
+      stdio: 'pipe',
+      timeout: 60000,
+    });
+    log(`Prisma migrations deployed successfully:\n${output.trim()}`);
+  } catch (err) {
+    logError(`Database migration deployment failed: ${err.message}`);
+    if (err.stdout) logError(`Stdout: ${err.stdout}`);
+    if (err.stderr) logError(`Stderr: ${err.stderr}`);
+    throw err;
+  }
+
+  // 2. Check if movie catalog is empty, and seed if needed
+  try {
+    const dbPkg = require(path.resolve(__dirname, '../packages/database/dist/index.js'));
+    const prisma = new dbPkg.PrismaClient();
+    await prisma.$connect();
+    const movieCount = await prisma.movie.count();
+
+    if (movieCount === 0) {
+      log('Database has 0 movies. Populating initial catalog seed data...');
+      if (typeof dbPkg.runSeed === 'function') {
+        await dbPkg.runSeed(prisma);
+      } else {
+        const seedScript = path.resolve(__dirname, '../packages/database/dist/seed.js');
+        if (fs.existsSync(seedScript)) {
+          execSync(`node "${seedScript}"`, {
+            env: process.env,
+            encoding: 'utf8',
+            stdio: 'pipe',
+            timeout: 60000,
+          });
+        }
+      }
+      log('✓ Database catalog seeded successfully!');
+    } else {
+      log(`✓ Database catalog already populated (${movieCount} movies found).`);
+    }
+
+    await prisma.$disconnect();
+  } catch (seedErr) {
+    logError(`Database seed check/execution failed: ${seedErr.message}`);
+    if (seedErr.stdout) logError(`Stdout: ${seedErr.stdout}`);
+    if (seedErr.stderr) logError(`Stderr: ${seedErr.stderr}`);
+    throw seedErr;
+  }
+
+  log('==================================================================');
+}
+
 async function main() {
   log(`Starting SeatSync multi-service backend orchestrator...`);
   log(`Target Public Port: ${PUBLIC_PORT}`);
@@ -209,6 +293,9 @@ async function main() {
   const gatewayDist = path.resolve(__dirname, '../apps/api-gateway/dist/main.js');
 
   try {
+    // 0. Ensure database migrations and initial seed catalog
+    await ensureDatabaseReady();
+
     // 1. Start Inventory Service
     spawnService('inventory-service', inventoryDist, {
       INVENTORY_SERVICE_PORT,

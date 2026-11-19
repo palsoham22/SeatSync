@@ -2,6 +2,8 @@ import React from 'react';
 import Link from 'next/link';
 
 export function Footer() {
+  const apiDocsUrl = `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3011'}/api/docs`;
+
   return (
     <footer className="border-t border-slate-800/80 bg-slate-950/90 text-slate-400 text-xs">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
@@ -68,7 +70,7 @@ export function Footer() {
             <ul className="space-y-2">
               <li>
                 <a
-                  href="http://localhost:3011/api/docs"
+                  href={apiDocsUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="hover:text-white transition-colors inline-flex items-center gap-1"
