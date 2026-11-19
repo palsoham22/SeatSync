@@ -18,10 +18,10 @@ export function Footer() {
             </p>
             <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-mono">
               <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">
-                Web :3000
+                Web :3010
               </span>
               <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">
-                Gateway :3001
+                Gateway :3011
               </span>
               <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">
                 Booking :3002
@@ -68,7 +68,7 @@ export function Footer() {
             <ul className="space-y-2">
               <li>
                 <a
-                  href="http://localhost:3001/api/docs"
+                  href="http://localhost:3011/api/docs"
                   target="_blank"
                   rel="noreferrer"
                   className="hover:text-white transition-colors inline-flex items-center gap-1"

@@ -1,9 +1,9 @@
 /**
  * SeatSync Typed API Client for Next.js Frontend
- * Communicates with the API Gateway on port 3001
+ * Communicates with the API Gateway on port 3011
  */
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3011';
 
 export interface User {
   id: string;
