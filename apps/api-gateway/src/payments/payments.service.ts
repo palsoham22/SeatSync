@@ -42,6 +42,7 @@ export class PaymentsService {
           method: 'POST',
           headers,
           body: JSON.stringify(dto),
+          signal: AbortSignal.timeout(8000),
         },
       );
 
@@ -106,6 +107,17 @@ export class PaymentsService {
         where: { id: booking.id },
         data: { status: 'CONFIRMED' },
       });
+
+      if (booking.holdId) {
+        await this.prisma.seatHold.update({
+          where: { id: booking.holdId },
+          data: { status: 'BOOKED' },
+        }).catch(() => {});
+        await this.prisma.showSeat.updateMany({
+          where: { holdId: booking.holdId },
+          data: { status: 'CONFIRMED' },
+        }).catch(() => {});
+      }
 
       return {
         id: payment.id,

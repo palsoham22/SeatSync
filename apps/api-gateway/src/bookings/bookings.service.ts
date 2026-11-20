@@ -47,7 +47,7 @@ export class BookingsService {
           method: 'POST',
           headers,
           body: JSON.stringify(dto),
-          signal: AbortSignal.timeout(3000),
+          signal: AbortSignal.timeout(6000),
         });
 
         const data = await res.json().catch(() => null);
@@ -60,6 +60,8 @@ export class BookingsService {
         if (res.status === 403) throw new ForbiddenException(data?.message || 'Forbidden');
         if (res.status === 404) throw new NotFoundException(data?.message || 'Not found');
         if (res.status === 409) throw new ConflictException(data?.message || 'Conflict');
+
+        this.logger.warn(`Booking microservice returned status ${res.status}: ${JSON.stringify(data)}; falling back to local DB transaction.`);
       } catch (err: any) {
         if (
           err instanceof BadRequestException ||
@@ -253,6 +255,7 @@ export class BookingsService {
           data: {
             userId,
             showId,
+            holdId,
             status: BookingStatus.PENDING,
             totalAmount: totalAmountDecimal,
             items: {

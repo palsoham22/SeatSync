@@ -17,7 +17,7 @@ import { InventoryGrpcService } from './inventory-grpc.service';
           protoPath: INVENTORY_PROTO_PATH,
           url:
             process.env.INVENTORY_GRPC_URL ||
-            `localhost:${process.env.INVENTORY_GRPC_PORT || '50053'}`,
+            `127.0.0.1:${process.env.INVENTORY_GRPC_PORT || '50053'}`,
         },
       },
     ]),
