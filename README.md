@@ -28,7 +28,7 @@ When blockbuster movies open for bookings, thousands of users compete for the sa
 
 SeatSync is organized as a modular monorepo with distinct separation of concerns:
 
-- **API Gateway (`apps/api-gateway`)**: The single public entry point exposing REST APIs. Handles routing, client authentication, rate limiting, and request orchestration.
+- **API Gateway (`apps/api-gateway`)**:- The single public entry point exposing REST APIs. Handles routing, client authentication, rate limiting, and request orchestration.
 - **Booking Service (`apps/booking-service`)**: Owns the booking lifecycle, order state machine, payment status reconciliation, and ticket generation.
 - **Inventory Service (`apps/inventory-service`)**: Owns movie auditoriums, seat layouts, real-time seat availability, temporary hold reservations, and concurrency control.
 - **Web Client (`apps/web`)**: Next.js user-facing application for discovering movies, selecting showtimes, choosing seats on an interactive seat map, and booking tickets.
