@@ -55,8 +55,53 @@ export class CreateBookingHandler
   ): Promise<BookingResponseDto> {
     const { holdId, showId, seatIds } = dto;
 
-    // 1. Validate hold via gRPC with Inventory Service
-    const holdValidation = await this.inventoryGrpc.validateHold(holdId, userId);
+    // 1. Validate hold via gRPC with Inventory Service (with local DB fallback)
+    let holdValidation: {
+      is_valid: boolean;
+      hold_id: string;
+      show_id: string;
+      user_id: string;
+      status: string;
+      expires_at: string;
+      total_amount?: number;
+      seat_ids: string[];
+      seats?: any[];
+      error_message: string;
+    };
+
+    try {
+      holdValidation = await this.inventoryGrpc.validateHold(holdId, userId);
+    } catch (grpcErr: any) {
+      this.logger.warn(
+        `[CreateBooking] gRPC validateHold unavailable (${grpcErr.message}); falling back to local DB validation.`,
+      );
+      const hold = await this.prisma.seatHold.findUnique({
+        where: { id: holdId },
+        include: { showSeats: true },
+      });
+      if (!hold) {
+        throw new NotFoundException(`Hold with ID "${holdId}" not found.`);
+      }
+      if (hold.userId !== userId) {
+        throw new ForbiddenException('You do not have permission to book this hold.');
+      }
+      if (hold.status !== SeatHoldStatus.ACTIVE || new Date(hold.expiresAt) <= new Date()) {
+        throw new ConflictException('Seat hold has expired. Please reserve your seats again.');
+      }
+      holdValidation = {
+        is_valid: true,
+        hold_id: hold.id,
+        show_id: hold.showId,
+        user_id: hold.userId,
+        status: hold.status,
+        expires_at: hold.expiresAt.toISOString(),
+        total_amount: 0,
+        seat_ids: hold.showSeats.map((s) => s.seatId),
+        seats: [],
+        error_message: '',
+      };
+    }
+
     if (!holdValidation.is_valid) {
       if (holdValidation.error_message.includes('not found')) {
         throw new NotFoundException(`Hold with ID "${holdId}" not found.`);

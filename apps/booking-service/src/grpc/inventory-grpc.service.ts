@@ -57,7 +57,7 @@ export class InventoryGrpcService implements OnModuleInit {
             if (err.name === 'TimeoutError') {
               throw new RequestTimeoutException('Inventory Service timed out validating hold.');
             }
-            throw new BadGatewayException('Inventory Service is unavailable.');
+            throw new BadGatewayException(`Inventory Service is unavailable: ${err.message}`);
           }),
         ),
       );
@@ -66,7 +66,7 @@ export class InventoryGrpcService implements OnModuleInit {
         throw err;
       }
       this.logger.error(`Error in gRPC validateHold: ${err.message}`, err.stack);
-      throw new BadGatewayException('Failed to communicate with Inventory Service.');
+      throw new BadGatewayException(`Failed to communicate with Inventory Service: ${err.message}`);
     }
   }
 
@@ -95,7 +95,7 @@ export class InventoryGrpcService implements OnModuleInit {
             if (err.name === 'TimeoutError') {
               throw new RequestTimeoutException('Inventory Service timed out confirming hold.');
             }
-            throw new BadGatewayException('Inventory Service is unavailable.');
+            throw new BadGatewayException(`Inventory Service is unavailable: ${err.message}`);
           }),
         ),
       );
@@ -104,7 +104,7 @@ export class InventoryGrpcService implements OnModuleInit {
         throw err;
       }
       this.logger.error(`Error in gRPC confirmHold: ${err.message}`, err.stack);
-      throw new BadGatewayException('Failed to communicate with Inventory Service.');
+      throw new BadGatewayException(`Failed to communicate with Inventory Service: ${err.message}`);
     }
   }
 

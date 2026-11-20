@@ -1,6 +1,12 @@
 import { CommandHandler, ICommandHandler } from '@nestjs/cqrs';
 import { NotFoundException, ConflictException, Logger } from '@nestjs/common';
-import { PrismaService, PaymentStatus, BookingStatus } from '@seatsync/database';
+import {
+  PrismaService,
+  PaymentStatus,
+  BookingStatus,
+  ShowSeatStatus,
+  SeatHoldStatus,
+} from '@seatsync/database';
 import { InventoryGrpcService } from '../../grpc/inventory-grpc.service';
 import { PaymentSimulatorService } from '../../payments/payment-simulator.service';
 import { ProcessPaymentCommand } from '../commands/process-payment.command';
@@ -44,11 +50,36 @@ export class ProcessPaymentHandler
 
     if (simResult.status === PaymentStatus.SUCCESS) {
       if (payment.booking.holdId) {
-        await this.inventoryGrpc.confirmHold(
-          payment.booking.holdId,
-          payment.booking.userId,
-          payment.bookingId,
-        );
+        try {
+          await this.inventoryGrpc.confirmHold(
+            payment.booking.holdId,
+            payment.booking.userId,
+            payment.bookingId,
+          );
+        } catch (grpcErr: any) {
+          this.logger.warn(
+            `[ProcessPayment] gRPC confirmHold failed (${grpcErr.message}); falling back to local DB confirmation.`,
+          );
+          if (this.prisma?.showSeat && this.prisma?.seatHold) {
+            await this.prisma.$transaction(async (tx) => {
+              if (tx.showSeat) {
+                await tx.showSeat.updateMany({
+                  where: { holdId: payment.booking.holdId },
+                  data: {
+                    status: ShowSeatStatus.CONFIRMED,
+                    holdExpiresAt: null,
+                  },
+                });
+              }
+              if (tx.seatHold) {
+                await tx.seatHold.update({
+                  where: { id: payment.booking.holdId },
+                  data: { status: SeatHoldStatus.BOOKED },
+                });
+              }
+            });
+          }
+        }
       }
 
       await this.prisma.$transaction([

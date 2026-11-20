@@ -12,6 +12,8 @@ import {
   BookingStatus,
   PaymentStatus,
   PaymentMethod,
+  ShowSeatStatus,
+  SeatHoldStatus,
 } from '@seatsync/database';
 import { InventoryGrpcService } from '../../grpc/inventory-grpc.service';
 import { IdempotencyService } from '../../idempotency/idempotency.service';
@@ -137,30 +139,61 @@ export class InitiatePaymentHandler
           grpcSuccess = confirmRes.success;
           grpcErrorMessage = confirmRes.error_message;
         } catch (grpcErr: any) {
-          this.logger.error(
-            `[Saga] gRPC inventory confirmation timed out or failed: ${grpcErr.message}`,
+          this.logger.warn(
+            `[Saga] gRPC inventory confirmation unavailable (${grpcErr.message}); attempting local database confirmation fallback...`,
           );
-          // Preserve recoverable state! Do NOT assume failure!
-          const updatedPayment = await this.prisma.payment.update({
-            where: { id: payment.id },
-            data: {
-              providerTransactionId: simResult.providerTransactionId,
-              errorMessage: `Payment succeeded; inventory confirmation pending: ${grpcErr.message}`,
-            },
-          });
+          let fallbackHandled = false;
+          if (this.prisma?.showSeat && this.prisma?.seatHold) {
+            try {
+              await this.prisma.$transaction(async (tx) => {
+                if (tx.showSeat) {
+                  await tx.showSeat.updateMany({
+                    where: { holdId: booking.holdId },
+                    data: {
+                      status: ShowSeatStatus.CONFIRMED,
+                      holdExpiresAt: null,
+                    },
+                  });
+                }
+                if (tx.seatHold) {
+                  await tx.seatHold.update({
+                    where: { id: booking.holdId },
+                    data: { status: SeatHoldStatus.BOOKED },
+                  });
+                }
+              });
+              grpcSuccess = true;
+              fallbackHandled = true;
+            } catch (dbFallbackErr: any) {
+              this.logger.error(
+                `[Saga] Database fallback confirmation also failed: ${dbFallbackErr.message}`,
+              );
+            }
+          }
 
-          return {
-            id: updatedPayment.id,
-            bookingId: updatedPayment.bookingId,
-            amount: Number(updatedPayment.amount),
-            status: updatedPayment.status,
-            method: updatedPayment.method,
-            provider: updatedPayment.provider,
-            providerTransactionId: updatedPayment.providerTransactionId,
-            errorMessage: updatedPayment.errorMessage,
-            createdAt: updatedPayment.createdAt,
-            updatedAt: updatedPayment.updatedAt,
-          };
+          if (!fallbackHandled) {
+            // Preserve recoverable state! Do NOT assume failure!
+            const updatedPayment = await this.prisma.payment.update({
+              where: { id: payment.id },
+              data: {
+                providerTransactionId: simResult.providerTransactionId,
+                errorMessage: `Payment succeeded; inventory confirmation pending: ${grpcErr.message}`,
+              },
+            });
+
+            return {
+              id: updatedPayment.id,
+              bookingId: updatedPayment.bookingId,
+              amount: Number(updatedPayment.amount),
+              status: updatedPayment.status,
+              method: updatedPayment.method,
+              provider: updatedPayment.provider,
+              providerTransactionId: updatedPayment.providerTransactionId,
+              errorMessage: updatedPayment.errorMessage,
+              createdAt: updatedPayment.createdAt,
+              updatedAt: updatedPayment.updatedAt,
+            };
+          }
         }
       } else {
         grpcSuccess = true;
